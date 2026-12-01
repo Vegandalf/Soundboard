@@ -1,0 +1,20 @@
+# Soundboard
+
+PlatformIO-Projekt fuer das Waveshare ESP32-S3-Touch-LCD-7 mit Arduino.
+
+## Voraussetzungen
+
+- VS Code mit den empfohlenen Erweiterungen PlatformIO IDE und C/C++.
+- ESP32-S3-Touch-LCD-7 per USB angeschlossen.
+
+PlatformIO installiert beim ersten Build die benoetigte ESP32-Plattform und das
+Arduino-Framework. In VS Code lassen sich danach die PlatformIO-Befehle **Build**,
+**Upload** und **Monitor** ueber die Kommando-Palette (`Ctrl+Shift+P`) starten.
+Falls der Upload-Port nicht automatisch erkannt wird, kann er in `platformio.ini`
+als `upload_port` eingetragen werden.
+
+## Board-Konfiguration
+
+Die Konfiguration verwendet den ESP32-S3 mit 16 MB Flash und aktiviert den
+OPI-PSRAM-Modus des Boards. `src/main.cpp` ist ein minimales serielles Startgeruest;
+Display und Touchcontroller sind noch nicht initialisiert.
