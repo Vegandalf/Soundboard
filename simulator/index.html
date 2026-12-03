@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Soundboard – Display-Vorschau</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #17191d;
+        color: #f1f3e8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-height: 100vh;
+        margin: 0;
+        padding: 24px 16px;
+        display: grid;
+        align-content: center;
+        justify-items: center;
+        gap: 12px;
+      }
+
+      .toolbar {
+        width: min(800px, calc(100vw - 32px));
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        color: #c4c9d0;
+        font-size: 14px;
+      }
+
+      .toolbar button {
+        border: 1px solid #59616b;
+        border-radius: 6px;
+        padding: 7px 11px;
+        background: #252a31;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .toolbar button:hover {
+        background: #343b44;
+      }
+
+      .toolbar button:focus-visible,
+      .pad:focus-visible {
+        outline: 3px solid #f1f3e8;
+        outline-offset: 3px;
+      }
+
+      .display {
+        position: relative;
+        width: min(800px, calc(100vw - 32px));
+        aspect-ratio: 5 / 3;
+        overflow: hidden;
+        background: #101820;
+      }
+
+      .pad {
+        position: absolute;
+        left: calc(2.5% + var(--column) * 23.75%);
+        top: calc(6.875% + var(--row) * 22.083333%);
+        width: 22.5%;
+        height: 20%;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: #ff00cc;
+        color: #f1f3e8;
+        font: 400 clamp(8px, 1.75vw, 14px) Arial, sans-serif;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .pad:not(.triggered):active {
+        background: #c900a3;
+      }
+
+      .pad.triggered {
+        background: #f472b6;
+      }
+
+      .hint {
+        width: min(800px, calc(100vw - 32px));
+        margin: 0;
+        color: #aab1bb;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="toolbar">
+      <span>Waveshare ESP32-S3-Touch-LCD-7 · 800 × 480</span>
+      <button id="reset" type="button">Vorschau zurücksetzen</button>
+    </header>
+
+    <main class="display" aria-label="Soundboard-Display-Vorschau">
+      <button class="pad" style="--column: 0; --row: 0" type="button">PAD 01</button>
+      <button class="pad" style="--column: 1; --row: 0" type="button">PAD 02</button>
+      <button class="pad" style="--column: 2; --row: 0" type="button">PAD 03</button>
+      <button class="pad" style="--column: 3; --row: 0" type="button">PAD 04</button>
+      <button class="pad" style="--column: 0; --row: 1" type="button">PAD 05</button>
+      <button class="pad" style="--column: 1; --row: 1" type="button">PAD 06</button>
+      <button class="pad" style="--column: 2; --row: 1" type="button">PAD 07</button>
+      <button class="pad" style="--column: 3; --row: 1" type="button">PAD 08</button>
+      <button class="pad" style="--column: 0; --row: 2" type="button">PAD 09</button>
+      <button class="pad" style="--column: 1; --row: 2" type="button">PAD 10</button>
+      <button class="pad" style="--column: 2; --row: 2" type="button">PAD 11</button>
+      <button class="pad" style="--column: 3; --row: 2" type="button">PAD 12</button>
+      <button class="pad" style="--column: 0; --row: 3" type="button">PAD 13</button>
+      <button class="pad" style="--column: 1; --row: 3" type="button">PAD 14</button>
+      <button class="pad" style="--column: 2; --row: 3" type="button">PAD 15</button>
+      <button class="pad" style="--column: 3; --row: 3" type="button">PAD 16</button>
+    </main>
+
+    <p class="hint">Pads anklicken oder per Tastatur auslösen. Ausgelöste Pads bleiben wie in der aktuellen Firmware rosa markiert.</p>
+
+    <script>
+      const pads = document.querySelectorAll(".pad");
+
+      pads.forEach((pad) => {
+        pad.addEventListener("click", () => pad.classList.add("triggered"));
+      });
+
+      document.querySelector("#reset").addEventListener("click", () => {
+        pads.forEach((pad) => pad.classList.remove("triggered"));
+      });
+    </script>
+  </body>
+</html>

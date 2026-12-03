@@ -8,10 +8,11 @@
         {
             "name": "PlatformIO",
             "includePath": [
-                "/home/linkolas/Codedex/Soundboard/Soundboard/src",
-                "/home/linkolas/Codedex/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl",
-                "/home/linkolas/Codedex/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl/src",
-                "/home/linkolas/Codedex/Soundboard/Soundboard/include",
+                "/home/linkolas/Code/Soundboard/Soundboard/src",
+                "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
+                "/home/linkolas/Code/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl",
+                "/home/linkolas/Code/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl/src",
+                "/home/linkolas/Code/Soundboard/Soundboard/include",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32/cores/esp32",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/qio_opi/include",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/include/esp_libc/platform_include",
@@ -503,17 +504,17 @@
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WiFiProv/src",
-                "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
                 "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Zigbee/src",
                 ""
             ],
             "browse": {
                 "limitSymbolsToIncludedHeaders": true,
                 "path": [
-                    "/home/linkolas/Codedex/Soundboard/Soundboard/src",
-                    "/home/linkolas/Codedex/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl",
-                    "/home/linkolas/Codedex/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl/src",
-                    "/home/linkolas/Codedex/Soundboard/Soundboard/include",
+                    "/home/linkolas/Code/Soundboard/Soundboard/src",
+                    "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
+                    "/home/linkolas/Code/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl",
+                    "/home/linkolas/Code/Soundboard/Soundboard/.pio/libdeps/waveshare_esp32_s3_touch_lcd_7/lvgl/src",
+                    "/home/linkolas/Code/Soundboard/Soundboard/include",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32/cores/esp32",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/qio_opi/include",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/include/esp_libc/platform_include",
@@ -1005,7 +1006,6 @@
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/WiFiProv/src",
-                    "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
                     "/home/linkolas/.platformio/packages/framework-arduinoespressif32/libraries/Zigbee/src",
                     ""
                 ]

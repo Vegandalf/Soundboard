@@ -16,5 +16,15 @@ als `upload_port` eingetragen werden.
 ## Board-Konfiguration
 
 Die Konfiguration verwendet den ESP32-S3 mit 16 MB Flash und aktiviert den
-OPI-PSRAM-Modus des Boards. `src/main.cpp` ist ein minimales serielles Startgeruest;
-Display und Touchcontroller sind noch nicht initialisiert.
+OPI-PSRAM-Modus des Boards. `src/main.cpp` startet die Engine; diese initialisiert
+das RGB-Display, den Touchcontroller und die LVGL-Oberflaeche.
+
+## Display-Vorschau am Laptop
+
+Die aktuelle LVGL-Oberflaeche laesst sich ohne angeschlossenes Board im Browser
+ansehen: `simulator/index.html` direkt oeffnen. Die Vorschau bildet das
+800×480-Layout mit den 16 Pads nach; ein Klick markiert ein Pad wie in der
+Firmware rosa. **Vorschau zuruecksetzen** setzt die Markierungen zurueck.
+
+Die Vorschau bildet nur die Darstellung und Pad-Rueckmeldung ab. Sie fuehrt
+weder die ESP32-Firmware noch die Audio- oder Touch-Hardware aus.
