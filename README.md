@@ -23,8 +23,10 @@ das RGB-Display, den Touchcontroller und die LVGL-Oberflaeche.
 
 Die aktuelle LVGL-Oberflaeche laesst sich ohne angeschlossenes Board im Browser
 ansehen: `simulator/index.html` direkt oeffnen. Die Vorschau bildet das
-800×480-Layout mit den 16 Pads nach; ein Klick markiert ein Pad wie in der
-Firmware rosa. **Vorschau zuruecksetzen** setzt die Markierungen zurueck.
+800×480-Layout mit den 16 Pads nach. Pad-Layout und Farben in der HTML-Vorschau
+muessen mit `src/GUI.cpp` synchron gehalten werden; die Vorschau rendert den
+LVGL-Code nicht direkt. Ein Klick markiert ein Pad; **Vorschau zuruecksetzen**
+setzt die Markierungen zurueck.
 
 Die Vorschau bildet nur die Darstellung und Pad-Rueckmeldung ab. Sie fuehrt
 weder die ESP32-Firmware noch die Audio- oder Touch-Hardware aus.

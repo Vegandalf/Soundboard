@@ -38,25 +38,26 @@ bool readTouch(uint16_t& x, uint16_t& y) {
     Wire.write(0x4E);
     if (Wire.endTransmission(false) != 0) continue;
 
-    // Die unteren vier Bits melden die Anzahl der vom Controller erkannten Punkte.
+    // Bit 7 signalisiert einen neuen, vom GT911 bereitgestellten Datenblock.
     if (Wire.requestFrom(address, static_cast<uint8_t>(1)) != 1) continue;
-    const uint8_t points = Wire.read() & 0x0F;
+    const uint8_t status = Wire.read();
+    if ((status & 0x80) == 0) return false;
 
-    // Das Statusregister wird quittiert, damit der GT911 fuer den naechsten
-    // Abfragezyklus einen neuen Touch melden kann.
+    // Die unteren vier Bits melden die Anzahl der vom Controller erkannten Punkte.
+    const uint8_t points = status & 0x0F;
+    if (points == 0) {
+      Wire.beginTransmission(address);
+      Wire.write(0x81);
+      Wire.write(0x4E);
+      Wire.write(0);
+      Wire.endTransmission();
+      return false;
+    }
+
+    // Der erste Touchpunkt beginnt bei 0x814F: X low/high, danach Y low/high.
     Wire.beginTransmission(address);
     Wire.write(0x81);
-    Wire.write(0x4E);
-    Wire.write(0);
-    Wire.endTransmission();
-
-    // Ohne aktive Punkte gibt es fuer LVGL keine gedrueckte Eingabe.
-    if (points == 0) return false;
-
-    // Ab Register 0x8151 folgen die X- und Y-Koordinaten des ersten Touchpunkts.
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x51);
+    Wire.write(0x4F);
     if (Wire.endTransmission(false) != 0) continue;
 
     // Jede Koordinate besteht aus einem Low- und einem High-Byte.
@@ -69,6 +70,14 @@ bool readTouch(uint16_t& x, uint16_t& y) {
     // Die Registerbytes werden zu den 16-Bit-Pixelkoordinaten zusammengesetzt.
     x = static_cast<uint16_t>(lowX | (highX << 8));
     y = static_cast<uint16_t>(lowY | (highY << 8));
+
+    // Das Statusregister erst nach dem Lesen der Punktdaten quittieren.
+    Wire.beginTransmission(address);
+    Wire.write(0x81);
+    Wire.write(0x4E);
+    Wire.write(0);
+    Wire.endTransmission();
+
     // Ungueltige oder ausserhalb des Panels liegende Werte werden nicht an LVGL
     // weitergegeben.
     return x < SCREEN_WIDTH && y < SCREEN_HEIGHT;

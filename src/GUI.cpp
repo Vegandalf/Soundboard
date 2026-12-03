@@ -1,5 +1,4 @@
 #include <lvgl.h>
-
 #include "GUI.h"
 
 namespace gui {
@@ -19,7 +18,7 @@ constexpr int PAD_COUNT = PAD_COLUMNS * PAD_ROWS;
 constexpr uint32_t COLOR_BACKGROUND = 0x101820;
 constexpr uint32_t COLOR_MAGENTA = 0xFF00CC;
 constexpr uint32_t COLOR_WHITE = 0xF1F3E8;
-constexpr uint32_t COLOR_PAD_TRIGGERED = 0xF472B6;
+constexpr uint32_t COLOR_PAD_TRIGGERED = 0xA30083;
 
 // Der Hauptbildschirm und die einzelnen Buttons bleiben gespeichert, damit
 // spaetere Engine-Aktionen gezielt deren Darstellung aendern koennen.
@@ -52,7 +51,7 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
 
   // Normalfarbe, gedrueckte Farbe, Eckenradius und Rand des Buttons.
   lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(button, lv_color_hex(0xC900A3), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_PAD_TRIGGERED), LV_STATE_PRESSED);
   lv_obj_set_style_radius(button, 8, LV_PART_MAIN);
   lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
 
