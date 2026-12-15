@@ -1,2 +1,4 @@
 .pio/
 .vscode/.browse.c_cpp.db*
+/simulator/build/
+/simulator/dist/

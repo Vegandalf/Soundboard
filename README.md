@@ -19,17 +19,22 @@ Die Konfiguration verwendet den ESP32-S3 mit 16 MB Flash und aktiviert den
 OPI-PSRAM-Modus des Boards. `src/main.cpp` startet die Engine; diese initialisiert
 das RGB-Display, den Touchcontroller und die LVGL-Oberflaeche.
 
-## Display-Vorschau am Laptop
+## LVGL-Simulation im Browser
 
-Die aktuelle LVGL-Oberflaeche laesst sich ohne angeschlossenes Board im Browser
-ansehen: `simulator/index.html` direkt oeffnen. Die Vorschau bildet das
-800×480-Layout mit den 16 Pads nach. Pad-Layout und Farben in der HTML-Vorschau
-muessen mit `src/GUI.cpp` synchron gehalten werden; die Vorschau rendert den
-LVGL-Code nicht direkt. Ein Klick markiert ein Pad; **Vorschau zuruecksetzen**
-setzt die Markierungen zurueck.
+Die Simulation rendert die tatsaechliche Oberflaeche aus `src/GUI.cpp` mit LVGL
+als WebAssembly. Dafuer werden CMake und Emscripten benoetigt. Im aktivierten
+Emscripten-Terminal:
 
-Die Vorschau bildet nur die Darstellung und Pad-Rueckmeldung ab. Sie fuehrt
-weder die ESP32-Firmware noch die Audio- oder Touch-Hardware aus.
+```sh
+emcmake cmake -S simulator -B simulator/build
+cmake --build simulator/build
+python3 -m http.server 8000 --directory simulator/dist
+```
+
+Danach `http://localhost:8000` im Browser oeffnen. WAV-Dateien koennen ueber
+**WAV-Dateien laden** ausgewaehlt und den Pads zugewiesen werden. Die
+Audioausgabe der Simulation erfolgt ueber den Browser; die Micro-SD- und
+I2S-Hardware der Firmware wird dabei nicht verwendet.
 
 ## Audio auf den Pads
 
