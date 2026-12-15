@@ -6,6 +6,7 @@
 #include <esp_lcd_panel_rgb.h>
 
 #include "GUI.h"
+#include "audio.h"
 #include "board_pins.h"
 #include "engine.h"
 
@@ -265,9 +266,13 @@ void handlePadClicked(lv_event_t* event) {
   // Schuetzt vor ungueltigen Eventdaten, bevor die Pad-Aktion ausgefuehrt wird.
   if (padIndex < 0 || padIndex >= PAD_COUNT) return;
 
-  // Die Engine entscheidet ueber die Reaktion; die GUI setzt nur den sichtbaren
-  // Effekt um. Hier kann spaeter die Audio-Wiedergabe ergaenzt werden.
-  gui::showPadTriggered(static_cast<int>(padIndex));
+  if (audio::hasPadAudio(static_cast<int>(padIndex))) {
+    if (audio::triggerPad(static_cast<int>(padIndex))) {
+      gui::showPadTriggered(static_cast<int>(padIndex));
+    }
+  } else {
+    gui::showAudioSelection(static_cast<int>(padIndex));
+  }
 }
 
 } // namespace
@@ -284,6 +289,7 @@ void initEngine() {
 
   // Die GUI erhaelt den Engine-Callback, damit Pad-Klicks hier verarbeitet werden.
   gui::initGui(handlePadClicked);
+  audio::initAudio();
   initialized = true;
 }
 
@@ -292,6 +298,7 @@ void update() {
   // erfolgreich war. Die kurze Pause verhindert eine unnoetige CPU-Dauerschleife.
   if (initialized) {
     lv_timer_handler();
+    audio::update();
   }
   delay(5);
 }

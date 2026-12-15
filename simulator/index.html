@@ -50,6 +50,11 @@
         background: #343b44;
       }
 
+      .toolbar-actions {
+        display: flex;
+        gap: 8px;
+      }
+
       .toolbar button:focus-visible,
       .pad:focus-visible {
         outline: 3px solid #f1f3e8;
@@ -96,12 +101,80 @@
         color: #aab1bb;
         font-size: 13px;
       }
+
+      .audio-dialog {
+        position: absolute;
+        z-index: 10;
+        left: 50%;
+        top: 50%;
+        width: min(360px, calc(100% - 40px));
+        transform: translate(-50%, -50%);
+        border: 2px solid #ff00cc;
+        border-radius: 8px;
+        padding: 14px 20px 20px;
+        background: #101820;
+        box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+      }
+
+      .audio-dialog[hidden] {
+        display: none;
+      }
+
+      .audio-dialog h2 {
+        margin: 0 0 12px;
+        text-align: center;
+        font-size: clamp(12px, 2vw, 16px);
+      }
+
+      .dialog-close {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 32px;
+        height: 32px;
+        border: 0;
+        border-radius: 50%;
+        background: #ff00cc;
+        color: #f1f3e8;
+        font: 700 16px Arial, sans-serif;
+        cursor: pointer;
+      }
+
+      .audio-dialog select {
+        width: 100%;
+        height: 42px;
+        border: 0;
+        border-radius: 6px;
+        padding: 0 12px;
+        background: #ff00cc;
+        color: #f1f3e8;
+        font: inherit;
+      }
+
+      .file-input {
+        display: none;
+      }
+
+      .pad-assigned::after {
+        content: "";
+        position: absolute;
+        right: 8px;
+        bottom: 8px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #f1f3e8;
+      }
     </style>
   </head>
   <body>
     <header class="toolbar">
       <span>Waveshare ESP32-S3-Touch-LCD-7 · 800 × 480</span>
-      <button id="reset" type="button">Vorschau zurücksetzen</button>
+      <div class="toolbar-actions">
+        <button id="load-files" type="button">WAV-Dateien laden</button>
+        <button id="reset" type="button">Vorschau zurücksetzen</button>
+      </div>
+      <input id="file-input" class="file-input" type="file" accept=".wav,audio/wav" multiple>
     </header>
 
     <main class="display" aria-label="Soundboard-Display-Vorschau">
@@ -121,18 +194,145 @@
       <button class="pad" style="--column: 1; --row: 3" type="button">PAD 14</button>
       <button class="pad" style="--column: 2; --row: 3" type="button">PAD 15</button>
       <button class="pad" style="--column: 3; --row: 3" type="button">PAD 16</button>
+
+      <section id="audio-dialog" class="audio-dialog" hidden aria-label="Audiodatei auswählen">
+        <h2 id="audio-dialog-title">Audio für PAD auswählen</h2>
+        <button id="dialog-close" class="dialog-close" type="button" aria-label="Popup schließen">X</button>
+        <select id="audio-select" aria-label="WAV-Datei">
+          <option value="">Abbrechen</option>
+        </select>
+      </section>
     </main>
 
-    <p class="hint">Pads anklicken oder per Tastatur auslösen. Ausgelöste Pads bleiben wie in der aktuellen Firmware rosa markiert.</p>
+    <p class="hint">WAV-Dateien laden, ein unzugewiesenes Pad anklicken und eine Datei auswählen. Zugewiesene Pads werden beim Anklicken abgespielt.</p>
 
     <script>
       const pads = document.querySelectorAll(".pad");
+      const loadFilesButton = document.querySelector("#load-files");
+      const fileInput = document.querySelector("#file-input");
+      const resetButton = document.querySelector("#reset");
+      const display = document.querySelector(".display");
+      const dialog = document.querySelector("#audio-dialog");
+      const dialogTitle = document.querySelector("#audio-dialog-title");
+      const audioSelect = document.querySelector("#audio-select");
+      const dialogCloseButton = document.querySelector("#dialog-close");
+      const audioFiles = new Map();
+      const padAssignments = new Map();
+      let selectedPadIndex = -1;
 
-      pads.forEach((pad) => {
-        pad.addEventListener("click", () => pad.classList.add("triggered"));
+      fileInput.setAttribute("webkitdirectory", "");
+      fileInput.setAttribute("directory", "");
+
+      try {
+        JSON.parse(localStorage.getItem("soundboard-pad-audio") || "{}");
+        const savedAssignments = JSON.parse(localStorage.getItem("soundboard-pad-audio") || "{}");
+        Object.entries(savedAssignments).forEach(([padIndex, fileName]) => {
+          const index = Number(padIndex);
+          padAssignments.set(index, fileName);
+          pads[index]?.classList.add("pad-assigned");
+        });
+      } catch {
+        localStorage.removeItem("soundboard-pad-audio");
+      }
+
+      function saveAssignments() {
+        localStorage.setItem(
+          "soundboard-pad-audio",
+          JSON.stringify(Object.fromEntries(padAssignments))
+        );
+      }
+
+      function updateAudioSelect() {
+        audioSelect.replaceChildren();
+
+        const cancelOption = document.createElement("option");
+        cancelOption.value = "";
+        cancelOption.textContent = "Abbrechen";
+        audioSelect.append(cancelOption);
+
+        if (audioFiles.size === 0) {
+          const emptyOption = document.createElement("option");
+          emptyOption.disabled = true;
+          emptyOption.textContent = "Keine WAV-Dateien geladen";
+          audioSelect.append(emptyOption);
+          return;
+        }
+
+        audioFiles.forEach((file, fileName) => {
+          const option = document.createElement("option");
+          option.value = fileName;
+          option.textContent = fileName;
+          audioSelect.append(option);
+        });
+      }
+
+      function closeDialog() {
+        dialog.hidden = true;
+        selectedPadIndex = -1;
+      }
+
+      function playAssignedFile(padIndex) {
+        const fileName = padAssignments.get(padIndex);
+        const file = audioFiles.get(fileName);
+        if (!file) return;
+
+        const url = URL.createObjectURL(file);
+        const audio = new Audio(url);
+        audio.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
+        audio.play().catch(() => URL.revokeObjectURL(url));
+      }
+
+      pads.forEach((pad, padIndex) => {
+        pad.addEventListener("click", () => {
+          closeDialog();
+
+          if (padAssignments.has(padIndex)) {
+            pads.forEach((item) => item.classList.remove("triggered"));
+            pad.classList.add("triggered");
+            playAssignedFile(padIndex);
+            return;
+          }
+
+          selectedPadIndex = padIndex;
+          dialogTitle.textContent = `Audio für PAD ${String(padIndex + 1).padStart(2, "0")} auswählen`;
+          updateAudioSelect();
+          dialog.hidden = false;
+        });
       });
 
-      document.querySelector("#reset").addEventListener("click", () => {
+      audioSelect.addEventListener("change", () => {
+        const fileName = audioSelect.value;
+        if (fileName && selectedPadIndex >= 0) {
+          padAssignments.set(selectedPadIndex, fileName);
+          pads[selectedPadIndex].classList.add("pad-assigned");
+          saveAssignments();
+          pads.forEach((item) => item.classList.remove("triggered"));
+          pads[selectedPadIndex].classList.add("triggered");
+          playAssignedFile(selectedPadIndex);
+        }
+        closeDialog();
+      });
+
+      dialogCloseButton.addEventListener("click", closeDialog);
+
+      display.addEventListener("click", (event) => {
+        if (!dialog.hidden && event.target === display) {
+          closeDialog();
+        }
+      });
+
+      loadFilesButton.addEventListener("click", () => fileInput.click());
+
+      fileInput.addEventListener("change", () => {
+        audioFiles.clear();
+        Array.from(fileInput.files)
+          .filter((file) => file.name.toLowerCase().endsWith(".wav"))
+          .forEach((file) => audioFiles.set(file.name, file));
+        loadFilesButton.textContent = `${audioFiles.size} WAV-Datei${audioFiles.size === 1 ? "" : "en"} geladen`;
+      });
+
+      resetButton.addEventListener("click", () => {
+        closeDialog();
         pads.forEach((pad) => pad.classList.remove("triggered"));
       });
     </script>

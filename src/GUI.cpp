@@ -1,5 +1,6 @@
 #include <lvgl.h>
 #include "GUI.h"
+#include "audio.h"
 
 namespace gui {
 
@@ -24,6 +25,10 @@ constexpr uint32_t COLOR_PAD_TRIGGERED = 0xA30083;
 // spaetere Engine-Aktionen gezielt deren Darstellung aendern koennen.
 lv_obj_t* mainScreen = nullptr;
 lv_obj_t* padButtons[PAD_COUNT] = {};
+lv_obj_t* audioSelection = nullptr;
+lv_obj_t* audioDropdown = nullptr;
+lv_obj_t* audioSelectionCloseLayer = nullptr;
+int audioSelectionPadIndex = -1;
 
 // Erzeugt ein Pad-Element samt Layout und Beschriftung.
 // Der Callback wird vom Engine-Modul bereitgestellt, damit die GUI keine
@@ -78,6 +83,48 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
 
 } // namespace
 
+void handleAudioSelection(lv_event_t* event) {
+  lv_obj_t* dropdown = lv_event_get_target(event);
+  char selectedName[128] = {};
+  lv_dropdown_get_selected_str(dropdown, selectedName, sizeof(selectedName));
+
+  if (strcmp(selectedName, "Abbrechen") != 0 &&
+      audioSelectionPadIndex >= 0) {
+    if (audio::assignPad(audioSelectionPadIndex, selectedName)) {
+      gui::showPadTriggered(audioSelectionPadIndex);
+    }
+  }
+
+  if (audioSelection != nullptr) {
+    lv_obj_del(audioSelection);
+    audioSelection = nullptr;
+    audioDropdown = nullptr;
+  }
+  if (audioSelectionCloseLayer != nullptr) {
+    lv_obj_del(audioSelectionCloseLayer);
+    audioSelectionCloseLayer = nullptr;
+  }
+  audioSelectionPadIndex = -1;
+}
+
+void closeAudioSelection() {
+  if (audioSelection != nullptr) {
+    lv_obj_del(audioSelection);
+    audioSelection = nullptr;
+    audioDropdown = nullptr;
+  }
+  if (audioSelectionCloseLayer != nullptr) {
+    lv_obj_del(audioSelectionCloseLayer);
+    audioSelectionCloseLayer = nullptr;
+  }
+  audioSelectionPadIndex = -1;
+}
+
+void handleAudioSelectionClosed(lv_event_t* event) {
+  (void)event;
+  closeAudioSelection();
+}
+
 void initGui(lv_event_cb_t padClickedCallback) {
   // Erstellt den sichtbaren Hauptbildschirm und setzt dessen Hintergrund.
   mainScreen = lv_obj_create(nullptr);
@@ -105,10 +152,96 @@ void showPadTriggered(int padIndex) {
     return;
   }
 
+  // Vor jedem Klick wird die bisherige Auswahl entfernt. Wird dasselbe Pad
+  // erneut angeklickt, wird es in diesem Schritt wieder aktiv angewählt.
+  for (int i = 0; i < PAD_COUNT; ++i) {
+    if (padButtons[i] != nullptr) {
+      lv_obj_set_style_bg_color(
+          padButtons[i], lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
+    }
+  }
+
   // Die Engine meldet einen ausgeloesten Pad-Index; hier wird nur die Farbe
   // der entsprechenden Schaltflaeche als visuelle Rueckmeldung geaendert.
   lv_obj_set_style_bg_color(
       padButtons[padIndex], lv_color_hex(COLOR_PAD_TRIGGERED), LV_PART_MAIN);
+}
+
+void showAudioSelection(int padIndex) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT) return;
+
+  if (audioSelection != nullptr) {
+    lv_obj_del(audioSelection);
+    audioSelection = nullptr;
+    audioDropdown = nullptr;
+  }
+  if (audioSelectionCloseLayer != nullptr) {
+    lv_obj_del(audioSelectionCloseLayer);
+    audioSelectionCloseLayer = nullptr;
+  }
+
+  char fileOptions[1024] = "Abbrechen";
+  char fileList[1024] = {};
+  int fileCount = audio::listAudioFiles(fileList, sizeof(fileList));
+  if (fileCount > 0) {
+    strncat(fileOptions, "\n", sizeof(fileOptions) - strlen(fileOptions) - 1);
+    strncat(fileOptions, fileList, sizeof(fileOptions) - strlen(fileOptions) - 1);
+  }
+
+  audioSelectionPadIndex = padIndex;
+  audioSelectionCloseLayer = lv_obj_create(mainScreen);
+  lv_obj_set_pos(audioSelectionCloseLayer, 0, 0);
+  lv_obj_set_size(audioSelectionCloseLayer, SCREEN_WIDTH, SCREEN_HEIGHT);
+  lv_obj_set_style_bg_opa(audioSelectionCloseLayer, LV_OPA_TRANSP, LV_PART_MAIN);
+  lv_obj_set_style_border_width(audioSelectionCloseLayer, 0, LV_PART_MAIN);
+  lv_obj_add_event_cb(
+      audioSelectionCloseLayer,
+      handleAudioSelectionClosed,
+      LV_EVENT_CLICKED,
+      nullptr);
+
+  audioSelection = lv_obj_create(mainScreen);
+  lv_obj_set_size(audioSelection, 360, 150);
+  lv_obj_center(audioSelection);
+  lv_obj_set_style_bg_color(
+      audioSelection, lv_color_hex(COLOR_BACKGROUND), LV_PART_MAIN);
+  lv_obj_set_style_border_width(audioSelection, 2, LV_PART_MAIN);
+  lv_obj_set_style_border_color(
+      audioSelection, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
+
+  lv_obj_t* label = lv_label_create(audioSelection);
+  lv_label_set_text_fmt(label, "Audio fuer PAD %02d waehlen", padIndex + 1);
+  lv_obj_set_style_text_color(label, lv_color_hex(COLOR_WHITE), 0);
+  lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 10);
+
+  lv_obj_t* closeButton = lv_btn_create(audioSelection);
+  lv_obj_set_size(closeButton, 32, 32);
+  lv_obj_align(closeButton, LV_ALIGN_TOP_RIGHT, -6, 6);
+  lv_obj_set_style_bg_color(
+      closeButton, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
+  lv_obj_add_event_cb(
+      closeButton,
+      handleAudioSelectionClosed,
+      LV_EVENT_CLICKED,
+      nullptr);
+
+  lv_obj_t* closeLabel = lv_label_create(closeButton);
+  lv_label_set_text(closeLabel, "X");
+  lv_obj_set_style_text_color(closeLabel, lv_color_hex(COLOR_WHITE), 0);
+  lv_obj_center(closeLabel);
+
+  audioDropdown = lv_dropdown_create(audioSelection);
+  lv_dropdown_set_options(audioDropdown, fileOptions);
+  lv_dropdown_set_dir(audioDropdown, LV_DIR_BOTTOM);
+  lv_obj_set_size(audioDropdown, 320, 42);
+  lv_obj_align(audioDropdown, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_set_style_bg_color(
+      audioDropdown, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
+  lv_obj_add_event_cb(
+      audioDropdown,
+      handleAudioSelection,
+      LV_EVENT_VALUE_CHANGED,
+      nullptr);
 }
 
 } // namespace gui

@@ -30,3 +30,10 @@ setzt die Markierungen zurueck.
 
 Die Vorschau bildet nur die Darstellung und Pad-Rueckmeldung ab. Sie fuehrt
 weder die ESP32-Firmware noch die Audio- oder Touch-Hardware aus.
+
+## Audio auf den Pads
+
+PCM-WAV-Dateien 16-Bit koennen auf die Mikro-SD-Karte in den Ordner
+`/soundboard` kopiert werden. Beim Druecken eines noch nicht belegten Pads
+erscheint eine Auswahl der dort gefundenen WAV-Dateien. Die Zuordnung bleibt
+nach einem Neustart erhalten.
