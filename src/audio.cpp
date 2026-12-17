@@ -18,6 +18,8 @@ Preferences preferences;
 bool sdReady = false;
 bool i2sReady = false;
 char padFiles[PAD_COUNT][128] = {};
+char padNames[PAD_COUNT][PAD_NAME_BUFFER_SIZE] = {};
+audio::PadColor padColors[PAD_COUNT] = {};
 File activeFile;
 size_t remainingBytes = 0;
 uint32_t activeSampleRate = 0;
@@ -62,6 +64,18 @@ void loadPadAssignments() {
     String stored = preferences.getString(key, "");
     if (stored.length() > 0 && stored.length() < sizeof(padFiles[i])) {
       stored.toCharArray(padFiles[i], sizeof(padFiles[i]));
+    }
+
+    snprintf(key, sizeof(key), "name%d", i);
+    stored = preferences.getString(key, "");
+    if (stored.length() < sizeof(padNames[i])) {
+      stored.toCharArray(padNames[i], sizeof(padNames[i]));
+    }
+
+    snprintf(key, sizeof(key), "color%d", i);
+    const uint8_t storedColor = preferences.getUChar(key, 0);
+    if (storedColor < audio::PAD_COLOR_COUNT) {
+      padColors[i] = static_cast<audio::PadColor>(storedColor);
     }
   }
   preferences.end();
@@ -137,11 +151,17 @@ void stopActivePlayback() {
 void initAudio() {
   expander = new esp_expander::CH422G(
       TOUCH_SCL_PIN, TOUCH_SDA_PIN, ESP_IO_EXPANDER_I2C_CH422G_ADDRESS);
-  expander->init();
-  expander->begin();
-  expander->enableAllIO_Output();
-  expander->digitalWrite(SD_CS_EXPANDER_PIN, LOW);
-  expander->digitalWrite(USB_CAN_EXPANDER_PIN, LOW);
+  const bool expanderReady =
+      expander->configHostSkipInit(true) &&
+      expander->init() &&
+      expander->begin() &&
+      expander->enableAllIO_Output();
+  if (!expanderReady) {
+    Serial0.println("Audio: CH422G initialization failed");
+  } else if (!expander->digitalWrite(SD_CS_EXPANDER_PIN, LOW) ||
+             !expander->digitalWrite(USB_CAN_EXPANDER_PIN, LOW)) {
+    Serial0.println("Audio: CH422G output configuration failed");
+  }
 
   SPI.setHwCs(false);
   SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, -1);
@@ -188,6 +208,79 @@ bool hasPadAudio(int padIndex) {
   if (padIndex < 0 || padIndex >= PAD_COUNT) return false;
   if (padFiles[padIndex][0] == '\0') return false;
   return sdReady && SD.exists(padFiles[padIndex]);
+}
+
+bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
+  if (buffer == nullptr || bufferSize == 0) return false;
+  buffer[0] = '\0';
+  if (padIndex < 0 || padIndex >= PAD_COUNT ||
+      padFiles[padIndex][0] == '\0') {
+    return false;
+  }
+
+  const char* fileName = strrchr(padFiles[padIndex], '/');
+  fileName = fileName == nullptr ? padFiles[padIndex] : fileName + 1;
+  const int written = snprintf(buffer, bufferSize, "%s", fileName);
+  return written >= 0 && static_cast<size_t>(written) < bufferSize;
+}
+
+bool getPadName(int padIndex, char* buffer, size_t bufferSize) {
+  if (buffer == nullptr || bufferSize == 0) return false;
+  buffer[0] = '\0';
+  if (padIndex < 0 || padIndex >= PAD_COUNT) return false;
+
+  const char* name = padNames[padIndex];
+  if (name[0] == '\0') {
+    char defaultName[16];
+    snprintf(defaultName, sizeof(defaultName), "PAD %02d", padIndex + 1);
+    name = defaultName;
+    const int written = snprintf(buffer, bufferSize, "%s", name);
+    return written >= 0 && static_cast<size_t>(written) < bufferSize;
+  }
+
+  const int written = snprintf(buffer, bufferSize, "%s", name);
+  return written >= 0 && static_cast<size_t>(written) < bufferSize;
+}
+
+bool setPadName(int padIndex, const char* name) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT || name == nullptr ||
+      strlen(name) >= sizeof(padNames[padIndex])) {
+    return false;
+  }
+
+  if (!preferences.begin("soundboard", false)) return false;
+  char key[8];
+  snprintf(key, sizeof(key), "name%d", padIndex);
+  const size_t written = preferences.putString(key, name);
+  preferences.end();
+  if (written == 0) return false;
+
+  strncpy(padNames[padIndex], name, sizeof(padNames[padIndex]) - 1);
+  padNames[padIndex][sizeof(padNames[padIndex]) - 1] = '\0';
+  return true;
+}
+
+audio::PadColor getPadColor(int padIndex) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT) return audio::PadColor::Magenta;
+  return padColors[padIndex];
+}
+
+bool setPadColor(int padIndex, audio::PadColor color) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT ||
+      static_cast<size_t>(color) >= audio::PAD_COLOR_COUNT) {
+    return false;
+  }
+
+  if (!preferences.begin("soundboard", false)) return false;
+  char key[8];
+  snprintf(key, sizeof(key), "color%d", padIndex);
+  const size_t written =
+      preferences.putUChar(key, static_cast<uint8_t>(color));
+  preferences.end();
+  if (written == 0) return false;
+
+  padColors[padIndex] = color;
+  return true;
 }
 
 bool triggerPad(int padIndex) {

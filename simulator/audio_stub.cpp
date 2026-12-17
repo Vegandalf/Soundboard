@@ -1,4 +1,5 @@
 #include <cstring>
+#include <cstdio>
 
 #include <emscripten.h>
 
@@ -9,6 +10,8 @@ namespace {
 
 char availableFiles[1024] = {};
 char assignedFiles[audio::PAD_COUNT][128] = {};
+char assignedNames[audio::PAD_COUNT][audio::PAD_NAME_BUFFER_SIZE] = {};
+audio::PadColor assignedColors[audio::PAD_COUNT] = {};
 
 EM_JS(void, playBrowserAudio, (const char* fileName), {
   const name = UTF8ToString(fileName);
@@ -73,6 +76,61 @@ bool assignPad(int padIndex, const char* fileName) {
     current = lineEnd + 1;
   }
   return false;
+}
+
+bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
+  if (buffer == nullptr || bufferSize == 0) return false;
+  buffer[0] = '\0';
+  if (padIndex < 0 || padIndex >= PAD_COUNT ||
+      assignedFiles[padIndex][0] == '\0') {
+    return false;
+  }
+
+  std::strncpy(buffer, assignedFiles[padIndex], bufferSize - 1);
+  buffer[bufferSize - 1] = '\0';
+  return true;
+}
+
+bool getPadName(int padIndex, char* buffer, size_t bufferSize) {
+  if (buffer == nullptr || bufferSize == 0) return false;
+  buffer[0] = '\0';
+  if (padIndex < 0 || padIndex >= PAD_COUNT) return false;
+
+  if (assignedNames[padIndex][0] != '\0') {
+    std::strncpy(buffer, assignedNames[padIndex], bufferSize - 1);
+    buffer[bufferSize - 1] = '\0';
+    return true;
+  }
+
+  std::snprintf(buffer, bufferSize, "PAD %02d", padIndex + 1);
+  return true;
+}
+
+bool setPadName(int padIndex, const char* name) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT || name == nullptr ||
+      std::strlen(name) >= sizeof(assignedNames[padIndex])) {
+    return false;
+  }
+
+  std::strncpy(
+      assignedNames[padIndex], name, sizeof(assignedNames[padIndex]) - 1);
+  assignedNames[padIndex][sizeof(assignedNames[padIndex]) - 1] = '\0';
+  return true;
+}
+
+PadColor getPadColor(int padIndex) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT) return PadColor::Magenta;
+  return assignedColors[padIndex];
+}
+
+bool setPadColor(int padIndex, PadColor color) {
+  if (padIndex < 0 || padIndex >= PAD_COUNT ||
+      static_cast<size_t>(color) >= PAD_COLOR_COUNT) {
+    return false;
+  }
+
+  assignedColors[padIndex] = color;
+  return true;
 }
 
 int listAudioFiles(char* buffer, int bufferSize) {

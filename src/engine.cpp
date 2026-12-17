@@ -29,7 +29,15 @@ bool initialized = false;
 
 bool readTouch(uint16_t& x, uint16_t& y) {
   // GT911-Module koennen unter einer von zwei gaengigen I2C-Adressen antworten.
-  static constexpr uint8_t addresses[] = {0x5D, 0x14};
+  static constexpr uint8_t addresses[] = {0x14, 0x5D};
+
+  auto clearStatus = [](uint8_t address) {
+    Wire.beginTransmission(address);
+    Wire.write(0x81);
+    Wire.write(0x4E);
+    Wire.write(0);
+    Wire.endTransmission();
+  };
 
   for (uint8_t address : addresses) {
     // Register 0x814E enthaelt den Touch-Status. Die Adresse wird als zwei
@@ -47,18 +55,16 @@ bool readTouch(uint16_t& x, uint16_t& y) {
     // Die unteren vier Bits melden die Anzahl der vom Controller erkannten Punkte.
     const uint8_t points = status & 0x0F;
     if (points == 0) {
-      Wire.beginTransmission(address);
-      Wire.write(0x81);
-      Wire.write(0x4E);
-      Wire.write(0);
-      Wire.endTransmission();
+      clearStatus(address);
       return false;
     }
 
-    // Der erste Touchpunkt beginnt bei 0x814F: X low/high, danach Y low/high.
+    // Der erste Touchpunkt beginnt bei 0x8150.
+    // 0x814F enthält die Track-ID; X low/high stehen bei 0x8150/0x8151,
+    // Y low/high bei 0x8152/0x8153.
     Wire.beginTransmission(address);
     Wire.write(0x81);
-    Wire.write(0x4F);
+    Wire.write(0x50);
     if (Wire.endTransmission(false) != 0) continue;
 
     // Jede Koordinate besteht aus einem Low- und einem High-Byte.
@@ -72,16 +78,13 @@ bool readTouch(uint16_t& x, uint16_t& y) {
     x = static_cast<uint16_t>(lowX | (highX << 8));
     y = static_cast<uint16_t>(lowY | (highY << 8));
 
-    // Das Statusregister erst nach dem Lesen der Punktdaten quittieren.
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x4E);
-    Wire.write(0);
-    Wire.endTransmission();
+    // Das Statusregister nach dem Lesen der Punktdaten immer quittieren.
+    clearStatus(address);
 
     // Ungueltige oder ausserhalb des Panels liegende Werte werden nicht an LVGL
     // weitergegeben.
-    return x < SCREEN_WIDTH && y < SCREEN_HEIGHT;
+    if (x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return false;
+    return true;
   }
 
   // Keine der bekannten I2C-Adressen lieferte einen gueltigen Touchstatus.
@@ -151,6 +154,29 @@ bool initDisplayAndTouch() {
   Wire.beginTransmission(0x38);
   Wire.write(0x1E);
   Wire.endTransmission();
+  delay(100);
+
+  // Nach dem Reset die IRQ-Leitung freigeben; vorher lag sie auf Low und
+  // waehlt damit die GT911-Standardadresse 0x14 fuer die Einschaltsequenz.
+  pinMode(TOUCH_IRQ_PIN, INPUT);
+  delay(50);
+
+  bool touchAddressFound = false;
+  for (uint8_t address : {0x14, 0x5D}) {
+    Wire.beginTransmission(address);
+    Wire.write(0x81);
+    Wire.write(0x4E);
+    if (Wire.endTransmission(false) == 0 &&
+        Wire.requestFrom(address, static_cast<uint8_t>(1)) == 1) {
+      (void)Wire.read();
+      Serial0.printf("Engine: GT911 found at 0x%02X\n", address);
+      touchAddressFound = true;
+      break;
+    }
+  }
+  if (!touchAddressFound) {
+    Serial0.println("Engine: GT911 I2C address not found");
+  }
 
   // Horizontales und vertikales Timing des RGB-Panels. Die Aufloesung wird
   // mit der GUI abgestimmt; Porch- und Sync-Werte sind boardabhaengig.
@@ -266,6 +292,12 @@ void handlePadClicked(lv_event_t* event) {
   // Schuetzt vor ungueltigen Eventdaten, bevor die Pad-Aktion ausgefuehrt wird.
   if (padIndex < 0 || padIndex >= PAD_COUNT) return;
 
+  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) {
+    gui::showPadSettings(static_cast<int>(padIndex));
+    return;
+  }
+  if (lv_event_get_code(event) != LV_EVENT_SHORT_CLICKED) return;
+
   if (audio::hasPadAudio(static_cast<int>(padIndex))) {
     if (audio::triggerPad(static_cast<int>(padIndex))) {
       gui::showPadTriggered(static_cast<int>(padIndex));
@@ -287,9 +319,10 @@ void initEngine() {
     return;
   }
 
-  // Die GUI erhaelt den Engine-Callback, damit Pad-Klicks hier verarbeitet werden.
-  gui::initGui(handlePadClicked);
+  // Laedt gespeicherte Pad-Namen, bevor die GUI ihre Beschriftungen erstellt.
   audio::initAudio();
+  // Die GUI erhaelt den Engine-Callback fuer kurze und lange Pad-Druecke.
+  gui::initGui(handlePadClicked);
   initialized = true;
 }
 

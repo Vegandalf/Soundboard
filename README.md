@@ -38,7 +38,37 @@ I2S-Hardware der Firmware wird dabei nicht verwendet.
 
 ## Audio auf den Pads
 
-PCM-WAV-Dateien 16-Bit koennen auf die Mikro-SD-Karte in den Ordner
-`/soundboard` kopiert werden. Beim Druecken eines noch nicht belegten Pads
-erscheint eine Auswahl der dort gefundenen WAV-Dateien. Die Zuordnung bleibt
-nach einem Neustart erhalten.
+Auf der MicroSD-Karte werden aktuell nur unkomprimierte PCM-WAV-Dateien mit
+16 Bit und einem oder zwei Kanaelen im Ordner `/soundboard` unterstuetzt.
+MP3-Dateien werden weder in der Dateiauswahl angezeigt noch dekodiert.
+
+Beim kurzen Druecken eines noch nicht belegten Pads erscheint die Auswahl der
+WAV-Dateien in diesem Ordner. Dieselbe Datei kann mehreren Pads zugewiesen
+werden; jede Pad-Zuordnung wird unabhaengig gespeichert und bleibt nach einem
+Neustart erhalten. Bereits belegte Pads spielen beim kurzen Druecken direkt
+ihren Sound ab. Ein langer Druck oeffnet die Pad-Einstellungen: Dort lassen
+sich Pad-Name (bis zu 31 Zeichen) und Audiodatei aendern. Die Schaltflaeche
+mit dem Dateinamen oeffnet die vorhandene Dateiauswahl. Namen und Zuordnungen
+bleiben nach einem Neustart erhalten. Pro Pad kann ausserdem die Farbe
+Magenta, Rot, Gelb, Gruen, Blau oder Weiss gewaehlt werden; auch diese Auswahl
+bleibt gespeichert. Die Farbe wird ueber sechs nebeneinander angeordnete,
+unbeschriftete Farbfelder ausgewaehlt; das aktive Feld ist kontrastreich
+umrandet. Beide Dialoge schliessen sich bei einem Klick ausserhalb.
+Es wird jeweils nur ein Sound gleichzeitig abgespielt.
+
+### PCM5102A-DAC anschliessen
+
+Die Firmware gibt die folgende I2S-Belegung fuer den externen PCM5102A aus:
+
+| ESP32-S3-Touch-LCD-7 | PCM5102A-Modul |
+| --- | --- |
+| GPIO 15 (I2S BCK) | BCK / BCLK |
+| GPIO 16 (I2S LCK) | LCK / LRCK / WS |
+| GPIO 6 (I2S DIN) | DIN |
+| GND | GND |
+| GND | SCK |
+| GND | FMT |
+| 3.3 V | XMT / XSMT |
+
+Die Versorgungsspannung des DAC-Moduls ist nicht in der Firmware festgelegt;
+hierfuer die Spezifikation des verwendeten PCM5102A-Moduls beachten.

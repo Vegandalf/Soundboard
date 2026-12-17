@@ -21,6 +21,8 @@
 #define LV_USE_BTN 1
 #define LV_USE_LABEL 1
 #define LV_USE_DROPDOWN 1
+#define LV_USE_TEXTAREA 1
+#define LV_USE_KEYBOARD 1
 #define LV_USE_THEME_DEFAULT 1
 #define LV_THEME_DEFAULT_DARK 1
 

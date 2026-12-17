@@ -95,6 +95,12 @@ void handlePadClicked(lv_event_t* event) {
       lv_event_get_user_data(event));
   if (padIndex < 0 || padIndex >= audio::PAD_COUNT) return;
 
+  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) {
+    gui::showPadSettings(static_cast<int>(padIndex));
+    return;
+  }
+  if (lv_event_get_code(event) != LV_EVENT_SHORT_CLICKED) return;
+
   if (audio::hasPadAudio(static_cast<int>(padIndex))) {
     if (audio::triggerPad(static_cast<int>(padIndex))) {
       gui::showPadTriggered(static_cast<int>(padIndex));
