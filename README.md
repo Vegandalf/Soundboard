@@ -19,31 +19,17 @@ Die Konfiguration verwendet den ESP32-S3 mit 16 MB Flash und aktiviert den
 OPI-PSRAM-Modus des Boards. `src/main.cpp` startet die Engine; diese initialisiert
 das RGB-Display, den Touchcontroller und die LVGL-Oberflaeche.
 
-## LVGL-Simulation im Browser
-
-Die Simulation rendert die tatsaechliche Oberflaeche aus `src/GUI.cpp` mit LVGL
-als WebAssembly. Dafuer werden CMake und Emscripten benoetigt. Im aktivierten
-Emscripten-Terminal:
-
-```sh
-emcmake cmake -S simulator -B simulator/build
-cmake --build simulator/build
-python3 -m http.server 8000 --directory simulator/dist
-```
-
-Danach `http://localhost:8000` im Browser oeffnen. WAV-Dateien koennen ueber
-**WAV-Dateien laden** ausgewaehlt und den Pads zugewiesen werden. Die
-Audioausgabe der Simulation erfolgt ueber den Browser; die Micro-SD- und
-I2S-Hardware der Firmware wird dabei nicht verwendet.
-
 ## Audio auf den Pads
 
-Auf der MicroSD-Karte werden aktuell nur unkomprimierte PCM-WAV-Dateien mit
-16 Bit und einem oder zwei Kanaelen im Ordner `/soundboard` unterstuetzt.
-MP3-Dateien werden weder in der Dateiauswahl angezeigt noch dekodiert.
+Die MicroSD-Karte muss mit FAT32 formatiert sein. Im Ordner `/soundboard` werden
+diese Dateien mit einem oder zwei Kanaelen unterstuetzt:
+
+- `.wav`: unkomprimiertes PCM mit 16 Bit
+- `.mp3`: MPEG Layer III mit konstanter oder variabler Bitrate, ab 16 kHz
+  Abtastrate
 
 Beim kurzen Druecken eines noch nicht belegten Pads erscheint die Auswahl der
-WAV-Dateien in diesem Ordner. Dieselbe Datei kann mehreren Pads zugewiesen
+Audiodateien in diesem Ordner. Dieselbe Datei kann mehreren Pads zugewiesen
 werden; jede Pad-Zuordnung wird unabhaengig gespeichert und bleibt nach einem
 Neustart erhalten. Bereits belegte Pads spielen beim kurzen Druecken direkt
 ihren Sound ab. Ein langer Druck oeffnet die Pad-Einstellungen: Dort lassen
@@ -54,6 +40,14 @@ Magenta, Rot, Gelb, Gruen, Blau oder Weiss gewaehlt werden; auch diese Auswahl
 bleibt gespeichert. Die Farbe wird ueber sechs nebeneinander angeordnete,
 unbeschriftete Farbfelder ausgewaehlt; das aktive Feld ist kontrastreich
 umrandet. Beide Dialoge schliessen sich bei einem Klick ausserhalb.
+
+Bei belegten Pads oeffnet **Zuschneiden** in den Einstellungen einen Dialog, in
+dem sich Start und Ende des Sounds festlegen lassen: grob ueber den Schieberegler,
+fein ueber die Plus- und Minustasten (10 ms, gehalten 100 ms). **Anhoeren** spielt
+den Ausschnitt zur Probe, uebernommen wird er erst mit **Speichern**. Die Datei auf
+der Karte bleibt unveraendert; der Ausschnitt gilt nur fuer dieses Pad und wird
+zurueckgesetzt, sobald dem Pad eine andere Datei zugewiesen wird.
+
 Es wird jeweils nur ein Sound gleichzeitig abgespielt.
 
 ### PCM5102A-DAC anschliessen

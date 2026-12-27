@@ -1,10 +1,10 @@
 /*
  * Flashing / Start:
- *   cd /home/linkolas/Codedex/Soundboard/Soundboard
+ *   cd /home/linkolas/Code/Soundboard/Soundboard
  *   /home/linkolas/.platformio/penv/bin/pio run -t upload -e waveshare_esp32_s3_touch_lcd_7
  *
  * Serial monitor:
- *   cd /home/linkolas/Codedex/Soundboard/Soundboard
+ *   cd /home/linkolas/Code/Soundboard/Soundboard
  *   /home/linkolas/.platformio/penv/bin/pio device monitor -e waveshare_esp32_s3_touch_lcd_7
  *
  * Port: /dev/ttyACM0. Beim Flashen darf kein Serial-Monitor oder anderes Programm

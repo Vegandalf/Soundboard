@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_rgb.h>
+#include <algorithm>
 
 #include "GUI.h"
 #include "audio.h"
@@ -17,7 +18,6 @@ namespace {
 // Aufloesung muss mit dem Panel und den GUI-Abmessungen uebereinstimmen.
 constexpr int SCREEN_WIDTH = 800;
 constexpr int SCREEN_HEIGHT = 480;
-constexpr int PAD_COUNT = 16;
 
 // Hardware- und LVGL-Zustand bleibt im Engine-Modul gekapselt.
 esp_lcd_panel_handle_t rgbPanel = nullptr;
@@ -26,69 +26,55 @@ lv_color_t* lvBuffer = nullptr;
 lv_disp_drv_t displayDriver;
 lv_indev_drv_t touchDriver;
 bool initialized = false;
+// I2C-Adresse des Touchcontrollers. Wird beim Start ermittelt; antwortet er dort
+// noch nicht, bleibt es bei der auf diesem Board ueblichen Adresse.
+uint8_t touchAddress = 0x5D;
 
-bool readTouch(uint16_t& x, uint16_t& y) {
-  // GT911-Module koennen unter einer von zwei gaengigen I2C-Adressen antworten.
-  static constexpr uint8_t addresses[] = {0x14, 0x5D};
+// Jede Zeile belegt 1,6 KB des knappen internen RAMs. Mehr Zeilen beschleunigen
+// das Zeichnen kaum, weil das Bild ohnehin in den PSRAM kopiert wird.
+constexpr int DRAW_BUFFER_LINES = 40;
 
-  auto clearStatus = [](uint8_t address) {
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x4E);
-    Wire.write(0);
-    Wire.endTransmission();
-  };
+enum class TouchStatus { Pressed, Released, NoNewData };
 
-  for (uint8_t address : addresses) {
-    // Register 0x814E enthaelt den Touch-Status. Die Adresse wird als zwei
-    // Bytes geschrieben; repeated-start haelt den I2C-Zugriff fuer das Lesen offen.
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x4E);
-    if (Wire.endTransmission(false) != 0) continue;
+bool writeI2c(uint8_t address, std::initializer_list<uint8_t> data) {
+  Wire.beginTransmission(address);
+  Wire.write(data.begin(), data.size());
+  return Wire.endTransmission() == 0;
+}
 
-    // Bit 7 signalisiert einen neuen, vom GT911 bereitgestellten Datenblock.
-    if (Wire.requestFrom(address, static_cast<uint8_t>(1)) != 1) continue;
-    const uint8_t status = Wire.read();
-    if ((status & 0x80) == 0) return false;
+// Liest ab einem Register des GT911. Die Registeradresse hat zwei Bytes;
+// repeated-start haelt den I2C-Zugriff fuer das Lesen offen.
+bool readTouchRegister(uint8_t address, uint16_t reg, uint8_t* data, uint8_t size) {
+  Wire.beginTransmission(address);
+  Wire.write(static_cast<uint8_t>(reg >> 8));
+  Wire.write(static_cast<uint8_t>(reg));
+  return Wire.endTransmission(false) == 0 &&
+         Wire.requestFrom(address, size) == size &&
+         Wire.readBytes(data, size) == size;
+}
 
-    // Die unteren vier Bits melden die Anzahl der vom Controller erkannten Punkte.
-    const uint8_t points = status & 0x0F;
-    if (points == 0) {
-      clearStatus(address);
-      return false;
-    }
-
-    // Der erste Touchpunkt beginnt bei 0x8150.
-    // 0x814F enthält die Track-ID; X low/high stehen bei 0x8150/0x8151,
-    // Y low/high bei 0x8152/0x8153.
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x50);
-    if (Wire.endTransmission(false) != 0) continue;
-
-    // Jede Koordinate besteht aus einem Low- und einem High-Byte.
-    if (Wire.requestFrom(address, static_cast<uint8_t>(4)) != 4) continue;
-    const uint8_t lowX = Wire.read();
-    const uint8_t highX = Wire.read();
-    const uint8_t lowY = Wire.read();
-    const uint8_t highY = Wire.read();
-
-    // Die Registerbytes werden zu den 16-Bit-Pixelkoordinaten zusammengesetzt.
-    x = static_cast<uint16_t>(lowX | (highX << 8));
-    y = static_cast<uint16_t>(lowY | (highY << 8));
-
-    // Das Statusregister nach dem Lesen der Punktdaten immer quittieren.
-    clearStatus(address);
-
-    // Ungueltige oder ausserhalb des Panels liegende Werte werden nicht an LVGL
-    // weitergegeben.
-    if (x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return false;
-    return true;
+TouchStatus readTouch(uint16_t& x, uint16_t& y) {
+  // Register 0x814E enthaelt den Touch-Status. Bit 7 signalisiert einen neuen
+  // Datenblock, die unteren vier Bits die Anzahl der erkannten Punkte.
+  uint8_t status = 0;
+  if (!readTouchRegister(touchAddress, 0x814E, &status, 1)) {
+    return TouchStatus::Released;
   }
+  if ((status & 0x80) == 0) return TouchStatus::NoNewData;
 
-  // Keine der bekannten I2C-Adressen lieferte einen gueltigen Touchstatus.
-  return false;
+  // Der erste Punkt beginnt bei 0x8150: X low/high, danach Y low/high.
+  uint8_t point[4];
+  const bool pressed = (status & 0x0F) != 0 &&
+                       readTouchRegister(touchAddress, 0x8150, point, sizeof(point));
+  // Erst nach dem Quittieren stellt der Controller neue Daten bereit.
+  writeI2c(touchAddress, {0x81, 0x4E, 0});
+  if (!pressed) return TouchStatus::Released;
+
+  x = static_cast<uint16_t>(point[0] | (point[1] << 8));
+  y = static_cast<uint16_t>(point[2] | (point[3] << 8));
+  // Werte ausserhalb des Panels werden nicht an LVGL weitergegeben.
+  return x < SCREEN_WIDTH && y < SCREEN_HEIGHT ? TouchStatus::Pressed
+                                               : TouchStatus::Released;
 }
 
 void flushDisplay(lv_disp_drv_t* driver, const lv_area_t* area, lv_color_t* colorMap) {
@@ -110,17 +96,20 @@ void readTouchInput(lv_indev_drv_t* driver, lv_indev_data_t* data) {
   // Der Eingabetreiber benoetigt hier keine zusaetzlichen Treiberdaten.
   (void)driver;
 
-  uint16_t x = 0;
-  uint16_t y = 0;
-  // Eine gueltige Beruehrung setzt Punkt und Zustand; ansonsten meldet der
-  // Callback den losgelassenen Zustand an LVGL.
-  if (readTouch(x, y)) {
-    data->point.x = x;
-    data->point.y = y;
-    data->state = LV_INDEV_STATE_PRESSED;
-  } else {
-    data->state = LV_INDEV_STATE_RELEASED;
+  static uint16_t x = 0;
+  static uint16_t y = 0;
+  static bool pressed = false;
+
+  // Liegt noch kein neuer Messwert vor, gilt der letzte Zustand weiter. Sonst
+  // wuerde ein gehaltener Finger kurzzeitig als losgelassen gemeldet.
+  const TouchStatus status = readTouch(x, y);
+  if (status != TouchStatus::NoNewData) {
+    pressed = status == TouchStatus::Pressed;
   }
+
+  data->point.x = x;
+  data->point.y = y;
+  data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 bool initDisplayAndTouch() {
@@ -134,26 +123,22 @@ bool initDisplayAndTouch() {
   Wire.begin(TOUCH_SDA_PIN, TOUCH_SCL_PIN, 400000);
   delay(10);
 
-  // Board-spezifische Initialisierungsbefehle fuer den Portexpander.
-  Wire.beginTransmission(CH422G_ADDRESS);
-  Wire.write(0x01);
-  Wire.endTransmission();
+  // Schaltet die Anschluesse des Portexpanders als Ausgaenge.
+  writeI2c(CH422G_ADDRESS, {0x01});
 
-  // Initialisierungssequenz fuer das Touch-/Board-Modul an Adresse 0x38.
-  // Die Pausen geben dem Controller Zeit, die jeweiligen Einstellungen zu uebernehmen.
-  Wire.beginTransmission(0x38);
-  Wire.write(0x2C);
-  Wire.endTransmission();
+  // Display einschalten und dabei den Touchcontroller zuruecksetzen (Reset Low,
+  // danach High). Zum Schluss SD-CS auf High und USB/CAN-Umschalter auf Low.
+  constexpr uint8_t displayOn =
+      (1 << LCD_BACKLIGHT_EXPANDER_PIN) | (1 << LCD_RESET_EXPANDER_PIN);
+  constexpr uint8_t touchRunning = 1 << TOUCH_RST_EXPANDER_PIN;
+  constexpr uint8_t usbCanSelect = 1 << USB_CAN_EXPANDER_PIN;
+  constexpr uint8_t sdDeselected = 1 << SD_CS_EXPANDER_PIN;
+
+  writeI2c(CH422G_OUTPUT_ADDRESS, {displayOn | usbCanSelect});
   delay(100);
-
-  Wire.beginTransmission(0x38);
-  Wire.write(0x2E);
-  Wire.endTransmission();
+  writeI2c(CH422G_OUTPUT_ADDRESS, {displayOn | usbCanSelect | touchRunning});
   delay(200);
-
-  Wire.beginTransmission(0x38);
-  Wire.write(0x1E);
-  Wire.endTransmission();
+  writeI2c(CH422G_OUTPUT_ADDRESS, {displayOn | touchRunning | sdDeselected});
   delay(100);
 
   // Nach dem Reset die IRQ-Leitung freigeben; vorher lag sie auf Low und
@@ -161,20 +146,19 @@ bool initDisplayAndTouch() {
   pinMode(TOUCH_IRQ_PIN, INPUT);
   delay(50);
 
-  bool touchAddressFound = false;
+  // GT911-Module koennen unter einer von zwei gaengigen I2C-Adressen antworten.
+  bool touchFound = false;
   for (uint8_t address : {0x14, 0x5D}) {
-    Wire.beginTransmission(address);
-    Wire.write(0x81);
-    Wire.write(0x4E);
-    if (Wire.endTransmission(false) == 0 &&
-        Wire.requestFrom(address, static_cast<uint8_t>(1)) == 1) {
-      (void)Wire.read();
-      Serial0.printf("Engine: GT911 found at 0x%02X\n", address);
-      touchAddressFound = true;
+    uint8_t status = 0;
+    if (readTouchRegister(address, 0x814E, &status, 1)) {
+      touchAddress = address;
+      touchFound = true;
       break;
     }
   }
-  if (!touchAddressFound) {
+  if (touchFound) {
+    Serial0.printf("Engine: GT911 found at 0x%02X\n", touchAddress);
+  } else {
     Serial0.println("Engine: GT911 I2C address not found");
   }
 
@@ -254,10 +238,18 @@ bool initDisplayAndTouch() {
   // als separate Hardwarefunktion implementiert.
   esp_lcd_panel_disp_on_off(rgbPanel, true);
 
-  // LVGL-Zeichenpuffer fuer 100 Zeilen. Interner DMA-faehiger Speicher wird
+  // Zum Schluss alle Ausgaenge einschalten und nur SD-CS sowie den
+  // USB/CAN-Umschalter auf Low legen. Die SD-Karte bleibt so dauerhaft gewaehlt.
+  constexpr uint8_t lowOutputs = sdDeselected | usbCanSelect;
+  if (!writeI2c(CH422G_OPEN_DRAIN_ADDRESS, {0x0F}) ||
+      !writeI2c(CH422G_OUTPUT_ADDRESS, {static_cast<uint8_t>(~lowOutputs)})) {
+    Serial0.println("Engine: CH422G output configuration failed");
+  }
+
+  // LVGL-Zeichenpuffer. Interner DMA-faehiger Speicher wird
   // benoetigt, damit LVGL-Teilbereiche direkt an den Panel-Treiber uebergeben werden.
   lvBuffer = static_cast<lv_color_t*>(heap_caps_malloc(
-      SCREEN_WIDTH * 100 * sizeof(lv_color_t),
+      SCREEN_WIDTH * DRAW_BUFFER_LINES * sizeof(lv_color_t),
       MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
   if (lvBuffer == nullptr) {
     Serial0.println("Engine: LVGL draw buffer allocation failed");
@@ -266,7 +258,7 @@ bool initDisplayAndTouch() {
 
   // Verknuepft den Speicher mit LVGL und registriert den Anzeigetreiber samt
   // Aufloesung und Callback, der fertige Bildbereiche an das Panel sendet.
-  lv_disp_draw_buf_init(&drawBuffer, lvBuffer, nullptr, SCREEN_WIDTH * 100);
+  lv_disp_draw_buf_init(&drawBuffer, lvBuffer, nullptr, SCREEN_WIDTH * DRAW_BUFFER_LINES);
   lv_disp_drv_init(&displayDriver);
   displayDriver.hor_res = SCREEN_WIDTH;
   displayDriver.ver_res = SCREEN_HEIGHT;
@@ -290,7 +282,7 @@ void handlePadClicked(lv_event_t* event) {
   const intptr_t padIndex = reinterpret_cast<intptr_t>(
       lv_event_get_user_data(event));
   // Schuetzt vor ungueltigen Eventdaten, bevor die Pad-Aktion ausgefuehrt wird.
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return;
+  if (padIndex < 0 || padIndex >= audio::PAD_COUNT) return;
 
   if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) {
     gui::showPadSettings(static_cast<int>(padIndex));
@@ -298,11 +290,8 @@ void handlePadClicked(lv_event_t* event) {
   }
   if (lv_event_get_code(event) != LV_EVENT_SHORT_CLICKED) return;
 
-  if (audio::hasPadAudio(static_cast<int>(padIndex))) {
-    if (audio::triggerPad(static_cast<int>(padIndex))) {
-      gui::showPadTriggered(static_cast<int>(padIndex));
-    }
-  } else {
+  // Ohne abspielbare Datei wird die Auswahl geoeffnet.
+  if (!audio::triggerPad(static_cast<int>(padIndex))) {
     gui::showAudioSelection(static_cast<int>(padIndex));
   }
 }
@@ -324,16 +313,31 @@ void initEngine() {
   // Die GUI erhaelt den Engine-Callback fuer kurze und lange Pad-Druecke.
   gui::initGui(handlePadClicked);
   initialized = true;
+
+  Serial0.printf("Engine: internal RAM free %u, lowest %u, largest block %u\n",
+                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 }
 
 void update() {
-  // Haelt LVGL-Timer und Eingabeereignisse am Laufen, sofern die Initialisierung
-  // erfolgreich war. Die kurze Pause verhindert eine unnoetige CPU-Dauerschleife.
-  if (initialized) {
-    lv_timer_handler();
-    audio::update();
+  if (!initialized) {
+    delay(1000);
+    return;
   }
-  delay(5);
+
+  // Die Markierung folgt der tatsaechlichen Wiedergabe.
+  static int shownPad = -1;
+  const int playingPad = audio::getPlayingPad();
+  if (playingPad != shownPad) {
+    shownPad = playingPad;
+    gui::showPlayingPad(playingPad);
+  }
+
+  // LVGL meldet, wann es wieder etwas zu tun gibt. Bis dahin schlaeft der Task,
+  // hoechstens aber so kurz, dass die Markierung unmerklich verzoegert ist.
+  const uint32_t idleMs = lv_timer_handler();
+  delay(std::clamp<uint32_t>(idleMs, 1, 10));
 }
 
 } // namespace engine

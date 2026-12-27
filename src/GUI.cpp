@@ -1,6 +1,7 @@
 #include <lvgl.h>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "GUI.h"
 #include "audio.h"
@@ -33,15 +34,32 @@ lv_obj_t* mainScreen = nullptr;
 lv_obj_t* padButtons[PAD_COUNT] = {};
 lv_obj_t* padLabels[PAD_COUNT] = {};
 lv_obj_t* padColorButtons[audio::PAD_COLOR_COUNT] = {};
-lv_obj_t* audioSelection = nullptr;
-lv_obj_t* audioSelectionCloseLayer = nullptr;
-lv_obj_t* padSettings = nullptr;
+// Bildschirmfuellende Ebene hinter dem offenen Dialog; enthaelt all seine Elemente.
+lv_obj_t* dialogLayer = nullptr;
 lv_obj_t* nameTextArea = nullptr;
 lv_obj_t* nameKeyboard = nullptr;
 lv_obj_t* nameStatusLabel = nullptr;
+lv_obj_t* trimSlider = nullptr;
+lv_obj_t* trimStartLabel = nullptr;
+lv_obj_t* trimEndLabel = nullptr;
+lv_obj_t* trimStatusLabel = nullptr;
 int activeDialogPadIndex = -1;
 int highlightedPadIndex = -1;
 bool selectionReturnsToSettings = false;
+
+// Der Zuschnitt wird in Schritten von 10 ms bearbeitet.
+constexpr int TRIM_STEP_MS = 10;
+constexpr int TRIM_MIN_STEPS = 5;
+// Schrittweite, solange eine Plus- oder Minustaste gehalten wird.
+constexpr int TRIM_HOLD_STEPS = 10;
+int trimLength = 0;
+int trimStart = 0;
+int trimEnd = 0;
+
+// Gemeinsame Akzentfarbe der Dialoge. Sie folgt der Farbe des bearbeiteten Pads;
+// Beschriftungen erben die Textfarbe von ihrer Schaltflaeche.
+lv_style_t accentStyle;
+lv_style_t accentBorderStyle;
 
 void updatePadLabel(int padIndex) {
   if (padIndex < 0 || padIndex >= PAD_COUNT || padLabels[padIndex] == nullptr) {
@@ -81,6 +99,15 @@ void updatePadColorButtonStyles(audio::PadColor selectedColor) {
   }
 }
 
+void updateDialogAccent(audio::PadColor color) {
+  lv_style_set_bg_color(&accentStyle, padColorValue(color));
+  lv_style_set_text_color(&accentStyle, lv_color_hex(padLabelColor(color)));
+  lv_style_set_border_color(&accentBorderStyle, padColorValue(color));
+  // Aktualisiert bereits geoeffnete Dialoge.
+  lv_obj_report_style_change(&accentStyle);
+  lv_obj_report_style_change(&accentBorderStyle);
+}
+
 void updatePadStyle(int padIndex) {
   if (padIndex < 0 || padIndex >= PAD_COUNT || padButtons[padIndex] == nullptr) {
     return;
@@ -102,29 +129,22 @@ void updatePadStyle(int padIndex) {
 }
 
 void closeDialogs() {
-  if (nameKeyboard != nullptr) {
-    lv_obj_del(nameKeyboard);
-    nameKeyboard = nullptr;
-  }
+  if (dialogLayer != nullptr) lv_obj_del(dialogLayer);
+  dialogLayer = nullptr;
   nameTextArea = nullptr;
+  nameKeyboard = nullptr;
   nameStatusLabel = nullptr;
-  if (audioSelection != nullptr) {
-    lv_obj_del(audioSelection);
-    audioSelection = nullptr;
-  }
-  if (padSettings != nullptr) {
-    lv_obj_del(padSettings);
-    padSettings = nullptr;
-  }
-  for (size_t i = 0; i < audio::PAD_COLOR_COUNT; ++i) {
-    padColorButtons[i] = nullptr;
-  }
-  if (audioSelectionCloseLayer != nullptr) {
-    lv_obj_del(audioSelectionCloseLayer);
-    audioSelectionCloseLayer = nullptr;
-  }
+  trimSlider = nullptr;
+  trimStartLabel = nullptr;
+  trimEndLabel = nullptr;
+  trimStatusLabel = nullptr;
+  for (lv_obj_t*& button : padColorButtons) button = nullptr;
   activeDialogPadIndex = -1;
   selectionReturnsToSettings = false;
+}
+
+void handleDialogClosed(lv_event_t*) {
+  closeDialogs();
 }
 
 // Erzeugt ein Pad-Element samt Layout und Beschriftung.
@@ -151,11 +171,7 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
       startY + row * (padHeight + gap));
   lv_obj_set_size(button, padWidth, padHeight);
 
-  // Pad-Farbe sowie Form und Rand der Schaltflaeche.
-  const audio::PadColor color = audio::getPadColor(index);
-  lv_obj_set_style_bg_color(button, padColorValue(color), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(
-      button, padColorValue(color), PRESSED_MAIN_SELECTOR);
+  // Form und Rand der Schaltflaeche; die Farbe setzt updatePadStyle.
   lv_obj_set_style_radius(button, 8, LV_PART_MAIN);
   lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
   lv_obj_set_style_border_width(button, 2, LV_STATE_PRESSED);
@@ -173,7 +189,6 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   lv_label_set_text(label, name);
   lv_obj_set_width(label, padWidth - 16);
   lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-  lv_obj_set_style_text_color(label, lv_color_hex(padLabelColor(color)), 0);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_center(label);
   padLabels[index] = label;
@@ -196,7 +211,163 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   return button;
 }
 
+// Zeigt nur die benoetigten Einheiten, zum Beispiel "1 min 3 s 450 ms".
+void setTrimTimeLabel(lv_obj_t* label, int steps) {
+  const int ms = steps * TRIM_STEP_MS;
+  const struct {
+    int value;
+    const char* unit;
+  } parts[] = {
+      {ms / 3600000, "h"},
+      {ms / 60000 % 60, "min"},
+      {ms / 1000 % 60, "s"},
+      {ms % 1000, "ms"},
+  };
+
+  std::string text;
+  for (const auto& part : parts) {
+    if (part.value == 0) continue;
+    if (!text.empty()) text += ' ';
+    text += std::to_string(part.value) + ' ' + part.unit;
+  }
+  lv_label_set_text(label, text.empty() ? "0 ms" : text.c_str());
+}
+
+// Uebernimmt neue Grenzen. Die gerade nicht bewegte Grenze bleibt stehen; die
+// bewegte haelt den Mindestabstand ein.
+void setTrimRange(int start, int end) {
+  const int minimum = LV_MIN(TRIM_MIN_STEPS, trimLength);
+  if (start != trimStart) {
+    trimStart = LV_CLAMP(0, start, trimEnd - minimum);
+  } else {
+    trimEnd = LV_CLAMP(trimStart + minimum, end, trimLength);
+  }
+
+  // Der linke Wert darf den rechten nie ueberholen, daher zuerst auf 0.
+  lv_slider_set_left_value(trimSlider, 0, LV_ANIM_OFF);
+  lv_slider_set_value(trimSlider, trimEnd, LV_ANIM_OFF);
+  lv_slider_set_left_value(trimSlider, trimStart, LV_ANIM_OFF);
+  setTrimTimeLabel(trimStartLabel, trimStart);
+  setTrimTimeLabel(trimEndLabel, trimEnd);
+  lv_label_set_text(trimStatusLabel, "");
+}
+
+audio::PadTrim currentTrim() {
+  audio::PadTrim trim = {};
+  trim.startMs = trimStart * TRIM_STEP_MS;
+  // Am rechten Anschlag bis zum exakten Dateiende spielen.
+  trim.endMs = trimEnd == trimLength ? 0 : trimEnd * TRIM_STEP_MS;
+  return trim;
+}
+
+lv_obj_t* createTextButton(lv_obj_t* parent, const char* text, int x, int y,
+                           int width, int height, lv_event_cb_t callback) {
+  lv_obj_t* button = lv_btn_create(parent);
+  lv_obj_set_pos(button, x, y);
+  lv_obj_set_size(button, width, height);
+  lv_obj_add_style(button, &accentStyle, LV_PART_MAIN);
+  if (callback != nullptr) {
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, nullptr);
+  }
+  lv_obj_t* label = lv_label_create(button);
+  lv_label_set_text(label, text);
+  lv_obj_center(label);
+  return button;
+}
+
+// Ersetzt den offenen Dialog durch einen leeren mit Titel und Schliessen-Taste.
+// Ein Druck neben den Dialog schliesst ihn ebenfalls.
+lv_obj_t* createDialog(int padIndex, int width, int height, lv_align_t align,
+                       const char* titleFormat) {
+  closeDialogs();
+  activeDialogPadIndex = padIndex;
+  updateDialogAccent(audio::getPadColor(padIndex));
+
+  dialogLayer = lv_obj_create(mainScreen);
+  lv_obj_remove_style_all(dialogLayer);
+  lv_obj_set_size(dialogLayer, SCREEN_WIDTH, SCREEN_HEIGHT);
+  lv_obj_clear_flag(dialogLayer, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(
+      dialogLayer, handleDialogClosed, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t* dialog = lv_obj_create(dialogLayer);
+  lv_obj_set_size(dialog, width, height);
+  lv_obj_align(dialog, align, 0, 0);
+  // Positionen beziehen sich auf die volle Dialogflaeche.
+  lv_obj_set_style_pad_all(dialog, 0, LV_PART_MAIN);
+  lv_obj_clear_flag(dialog, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(dialog, lv_color_hex(COLOR_BACKGROUND), LV_PART_MAIN);
+  lv_obj_set_style_text_color(dialog, lv_color_hex(COLOR_WHITE), LV_PART_MAIN);
+  lv_obj_set_style_border_width(dialog, 2, LV_PART_MAIN);
+  lv_obj_add_style(dialog, &accentBorderStyle, LV_PART_MAIN);
+
+  lv_obj_t* title = lv_label_create(dialog);
+  lv_label_set_text_fmt(title, titleFormat, padIndex + 1);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+
+  createTextButton(dialog, "X", width - 42, 6, 32, 32, handleDialogClosed);
+  return dialog;
+}
+
 } // namespace
+
+void showTrimDialog(int padIndex, uint32_t durationMs);
+
+void handleTrimButton(lv_event_t* event) {
+  (void)event;
+  if (activeDialogPadIndex < 0 || nameStatusLabel == nullptr) return;
+
+  const uint32_t durationMs = audio::getPadDurationMs(activeDialogPadIndex);
+  if (durationMs < TRIM_STEP_MS) {
+    lv_label_set_text(nameStatusLabel, "Audiodatei nicht lesbar");
+    return;
+  }
+  showTrimDialog(activeDialogPadIndex, durationMs);
+}
+
+void handleTrimSlider(lv_event_t* event) {
+  (void)event;
+  setTrimRange(
+      lv_slider_get_left_value(trimSlider), lv_slider_get_value(trimSlider));
+}
+
+// Die Nutzdaten enthalten die Richtung: +-1 bewegt den Start, +-2 das Ende.
+void handleTrimStep(lv_event_t* event) {
+  const intptr_t action = reinterpret_cast<intptr_t>(
+      lv_event_get_user_data(event));
+  int steps = action > 0 ? 1 : -1;
+  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED_REPEAT) {
+    steps *= TRIM_HOLD_STEPS;
+  }
+  if (action == 1 || action == -1) {
+    setTrimRange(trimStart + steps, trimEnd);
+  } else {
+    setTrimRange(trimStart, trimEnd + steps);
+  }
+}
+
+void handleTrimPreview(lv_event_t* event) {
+  (void)event;
+  if (!audio::previewPad(activeDialogPadIndex, currentTrim())) {
+    lv_label_set_text(trimStatusLabel, "Abspielen nicht moeglich");
+  }
+}
+
+void handleTrimReset(lv_event_t* event) {
+  (void)event;
+  setTrimRange(0, trimEnd);
+  setTrimRange(trimStart, trimLength);
+}
+
+void handleTrimSave(lv_event_t* event) {
+  (void)event;
+  const int padIndex = activeDialogPadIndex;
+  if (!audio::setPadTrim(padIndex, currentTrim())) {
+    lv_label_set_text(trimStatusLabel, "Zuschnitt konnte nicht gespeichert werden");
+    return;
+  }
+  showPadSettings(padIndex);
+}
 
 void handleAudioSelection(lv_event_t* event) {
   lv_obj_t* dropdown = lv_event_get_target(event);
@@ -207,21 +378,10 @@ void handleAudioSelection(lv_event_t* event) {
   const bool returnToSettings = selectionReturnsToSettings;
   const bool selectedFile =
       padIndex >= 0 && strcmp(selectedName, "Abbrechen") != 0;
-  const bool assigned =
-      selectedFile && audio::assignPad(padIndex, selectedName);
+  if (selectedFile) audio::assignPad(padIndex, selectedName);
 
   closeDialogs();
-  if (padIndex >= 0 && assigned) updatePadLabel(padIndex);
-  if (returnToSettings && padIndex >= 0) {
-    showPadSettings(padIndex);
-  } else if (assigned) {
-    showPadTriggered(padIndex);
-  }
-}
-
-void handleDialogClosed(lv_event_t* event) {
-  (void)event;
-  closeDialogs();
+  if (returnToSettings && padIndex >= 0) showPadSettings(padIndex);
 }
 
 void handleNameTextArea(lv_event_t* event) {
@@ -279,6 +439,7 @@ void handlePadColorSelected(lv_event_t* event) {
 
   updatePadStyle(activeDialogPadIndex);
   updatePadColorButtonStyles(color);
+  updateDialogAccent(color);
   lv_label_set_text(nameStatusLabel, "");
 }
 
@@ -290,6 +451,9 @@ void handleAudioFileButton(lv_event_t* event) {
 }
 
 void initGui(lv_event_cb_t padClickedCallback) {
+  lv_style_init(&accentStyle);
+  lv_style_init(&accentBorderStyle);
+
   // Erstellt den sichtbaren Hauptbildschirm und setzt dessen Hintergrund.
   mainScreen = lv_obj_create(nullptr);
   lv_obj_set_size(mainScreen, SCREEN_WIDTH, SCREEN_HEIGHT);
@@ -302,89 +466,43 @@ void initGui(lv_event_cb_t padClickedCallback) {
   // Die Pad-Anzahl und ihre Anordnung ergeben sich aus dem Raster.
   for (int i = 0; i < PAD_COUNT; ++i) {
     padButtons[i] = createPadButton(mainScreen, i, padClickedCallback);
+    updatePadStyle(i);
   }
 
   // Zeigt den neu angelegten Bildschirm direkt an.
   lv_refr_now(lv_disp_get_default());
 }
 
-// Aktualisiert nur die Darstellung eines Pads; die Ausloeselogik liegt in engine.
-void showPadTriggered(int padIndex) {
-  // Ungueltige Indizes oder noch nicht angelegte Buttons duerfen nicht
-  // fuer einen Arrayzugriff verwendet werden.
-  if (padIndex < 0 || padIndex >= PAD_COUNT || padButtons[padIndex] == nullptr) {
-    return;
-  }
-
+// Aktualisiert nur die Darstellung der Pads; die Ausloeselogik liegt in engine.
+void showPlayingPad(int padIndex) {
+  const int previousPadIndex = highlightedPadIndex;
   highlightedPadIndex = padIndex;
-  for (int i = 0; i < PAD_COUNT; ++i) {
-    updatePadStyle(i);
-  }
+  updatePadStyle(previousPadIndex);
+  updatePadStyle(padIndex);
 }
 
 void showAudioSelection(int padIndex, bool returnToSettings) {
   if (padIndex < 0 || padIndex >= PAD_COUNT) return;
 
-  closeDialogs();
+  std::string fileOptions = "Abbrechen";
+  const std::string fileList = audio::listAudioFiles();
+  if (!fileList.empty()) fileOptions += "\n" + fileList;
 
-  char fileOptions[1024] = "Abbrechen";
-  char fileList[1024] = {};
-  int fileCount = audio::listAudioFiles(fileList, sizeof(fileList));
-  if (fileCount > 0) {
-    strncat(fileOptions, "\n", sizeof(fileOptions) - strlen(fileOptions) - 1);
-    strncat(fileOptions, fileList, sizeof(fileOptions) - strlen(fileOptions) - 1);
-  }
-
-  activeDialogPadIndex = padIndex;
+  lv_obj_t* dialog = createDialog(
+      padIndex, 360, 150, LV_ALIGN_CENTER, "Audio fuer PAD %02d waehlen");
   selectionReturnsToSettings = returnToSettings;
-  audioSelectionCloseLayer = lv_obj_create(mainScreen);
-  lv_obj_set_pos(audioSelectionCloseLayer, 0, 0);
-  lv_obj_set_size(audioSelectionCloseLayer, SCREEN_WIDTH, SCREEN_HEIGHT);
-  lv_obj_set_style_bg_opa(audioSelectionCloseLayer, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_border_width(audioSelectionCloseLayer, 0, LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      audioSelectionCloseLayer,
-      handleDialogClosed,
-      LV_EVENT_CLICKED,
-      nullptr);
 
-  audioSelection = lv_obj_create(mainScreen);
-  lv_obj_set_size(audioSelection, 360, 150);
-  lv_obj_center(audioSelection);
-  lv_obj_set_style_bg_color(
-      audioSelection, lv_color_hex(COLOR_BACKGROUND), LV_PART_MAIN);
-  lv_obj_set_style_border_width(audioSelection, 2, LV_PART_MAIN);
-  lv_obj_set_style_border_color(
-      audioSelection, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-
-  lv_obj_t* label = lv_label_create(audioSelection);
-  lv_label_set_text_fmt(label, "Audio fuer PAD %02d waehlen", padIndex + 1);
-  lv_obj_set_style_text_color(label, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 10);
-
-  lv_obj_t* closeButton = lv_btn_create(audioSelection);
-  lv_obj_set_size(closeButton, 32, 32);
-  lv_obj_align(closeButton, LV_ALIGN_TOP_RIGHT, -6, 6);
-  lv_obj_set_style_bg_color(
-      closeButton, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      closeButton,
-      handleDialogClosed,
-      LV_EVENT_CLICKED,
-      nullptr);
-
-  lv_obj_t* closeLabel = lv_label_create(closeButton);
-  lv_label_set_text(closeLabel, "X");
-  lv_obj_set_style_text_color(closeLabel, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_center(closeLabel);
-
-  lv_obj_t* audioDropdown = lv_dropdown_create(audioSelection);
-  lv_dropdown_set_options(audioDropdown, fileOptions);
+  lv_obj_t* audioDropdown = lv_dropdown_create(dialog);
+  lv_dropdown_set_options(audioDropdown, fileOptions.c_str());
   lv_dropdown_set_dir(audioDropdown, LV_DIR_BOTTOM);
   lv_obj_set_size(audioDropdown, 320, 42);
-  lv_obj_align(audioDropdown, LV_ALIGN_BOTTOM_MID, 0, -20);
-  lv_obj_set_style_bg_color(
-      audioDropdown, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
+  lv_obj_align(audioDropdown, LV_ALIGN_BOTTOM_MID, 0, -34);
+  lv_obj_add_style(audioDropdown, &accentStyle, LV_PART_MAIN);
+  // Auch der ausgewaehlte Eintrag der aufgeklappten Liste nutzt die Pad-Farbe.
+  lv_obj_add_style(
+      lv_dropdown_get_list(audioDropdown), &accentStyle,
+      static_cast<lv_style_selector_t>(LV_PART_SELECTED) |
+          static_cast<lv_style_selector_t>(LV_STATE_CHECKED));
   lv_obj_add_event_cb(
       audioDropdown,
       handleAudioSelection,
@@ -395,48 +513,10 @@ void showAudioSelection(int padIndex, bool returnToSettings) {
 void showPadSettings(int padIndex) {
   if (padIndex < 0 || padIndex >= PAD_COUNT) return;
 
-  closeDialogs();
-  activeDialogPadIndex = padIndex;
+  lv_obj_t* dialog = createDialog(
+      padIndex, 440, 280, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
 
-  audioSelectionCloseLayer = lv_obj_create(mainScreen);
-  lv_obj_set_pos(audioSelectionCloseLayer, 0, 0);
-  lv_obj_set_size(audioSelectionCloseLayer, SCREEN_WIDTH, SCREEN_HEIGHT);
-  lv_obj_set_style_bg_opa(audioSelectionCloseLayer, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_border_width(audioSelectionCloseLayer, 0, LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      audioSelectionCloseLayer,
-      handleDialogClosed,
-      LV_EVENT_CLICKED,
-      nullptr);
-
-  padSettings = lv_obj_create(mainScreen);
-  lv_obj_set_size(padSettings, 440, 280);
-  lv_obj_align(padSettings, LV_ALIGN_TOP_MID, 0, 0);
-  lv_obj_set_style_bg_color(
-      padSettings, lv_color_hex(COLOR_BACKGROUND), LV_PART_MAIN);
-  lv_obj_set_style_border_width(padSettings, 2, LV_PART_MAIN);
-  lv_obj_set_style_border_color(
-      padSettings, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-
-  lv_obj_t* title = lv_label_create(padSettings);
-  lv_label_set_text_fmt(title, "PAD %02d bearbeiten", padIndex + 1);
-  lv_obj_set_style_text_color(title, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
-
-  lv_obj_t* closeButton = lv_btn_create(padSettings);
-  lv_obj_set_size(closeButton, 32, 32);
-  lv_obj_align(closeButton, LV_ALIGN_TOP_RIGHT, -6, 6);
-  lv_obj_set_style_bg_color(
-      closeButton, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      closeButton, handleDialogClosed, LV_EVENT_CLICKED, nullptr);
-
-  lv_obj_t* closeLabel = lv_label_create(closeButton);
-  lv_label_set_text(closeLabel, "X");
-  lv_obj_set_style_text_color(closeLabel, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_center(closeLabel);
-
-  nameTextArea = lv_textarea_create(padSettings);
+  nameTextArea = lv_textarea_create(dialog);
   lv_obj_set_size(nameTextArea, 390, 36);
   lv_obj_align(nameTextArea, LV_ALIGN_TOP_MID, 0, 40);
   lv_textarea_set_one_line(nameTextArea, true);
@@ -448,22 +528,11 @@ void showPadSettings(int padIndex) {
   lv_obj_add_event_cb(
       nameTextArea, handleNameTextArea, LV_EVENT_CLICKED, nullptr);
 
-  lv_obj_t* saveButton = lv_btn_create(padSettings);
-  lv_obj_set_size(saveButton, 180, 34);
-  lv_obj_align(saveButton, LV_ALIGN_TOP_MID, 0, 82);
-  lv_obj_set_style_bg_color(
-      saveButton, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      saveButton, handlePadSettingsSave, LV_EVENT_CLICKED, nullptr);
+  createTextButton(
+      dialog, "Namen speichern", 128, 82, 180, 34, handlePadSettingsSave);
 
-  lv_obj_t* saveLabel = lv_label_create(saveButton);
-  lv_label_set_text(saveLabel, "Namen speichern");
-  lv_obj_set_style_text_color(saveLabel, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_center(saveLabel);
-
-  nameStatusLabel = lv_label_create(padSettings);
+  nameStatusLabel = lv_label_create(dialog);
   lv_label_set_text(nameStatusLabel, "");
-  lv_obj_set_style_text_color(nameStatusLabel, lv_color_hex(COLOR_WHITE), 0);
   lv_obj_align(nameStatusLabel, LV_ALIGN_TOP_MID, 0, 120);
 
   constexpr int colorButtonSize = 42;
@@ -474,7 +543,7 @@ void showPadSettings(int padIndex) {
   const audio::PadColor padColor = audio::getPadColor(padIndex);
   for (size_t i = 0; i < audio::PAD_COLOR_COUNT; ++i) {
     const audio::PadColor color = static_cast<audio::PadColor>(i);
-    lv_obj_t* colorButton = lv_btn_create(padSettings);
+    lv_obj_t* colorButton = lv_btn_create(dialog);
     padColorButtons[i] = colorButton;
     lv_obj_set_size(colorButton, colorButtonSize, 32);
     lv_obj_set_pos(
@@ -498,32 +567,29 @@ void showPadSettings(int padIndex) {
   }
   updatePadColorButtonStyles(padColor);
 
-  lv_obj_t* audioCaption = lv_label_create(padSettings);
+  lv_obj_t* audioCaption = lv_label_create(dialog);
   lv_label_set_text(audioCaption, "Audiodatei");
-  lv_obj_set_style_text_color(audioCaption, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_align(audioCaption, LV_ALIGN_TOP_LEFT, 16, 203);
-
-  lv_obj_t* audioButton = lv_btn_create(padSettings);
-  lv_obj_set_size(audioButton, 390, 42);
-  lv_obj_align(audioButton, LV_ALIGN_TOP_MID, 0, 222);
-  lv_obj_set_style_bg_color(
-      audioButton, lv_color_hex(COLOR_MAGENTA), LV_PART_MAIN);
-  lv_obj_add_event_cb(
-      audioButton, handleAudioFileButton, LV_EVENT_CLICKED, nullptr);
+  lv_obj_align(audioCaption, LV_ALIGN_TOP_LEFT, 23, 203);
 
   char fileName[128] = {};
-  lv_obj_t* audioLabel = lv_label_create(audioButton);
-  lv_label_set_text(
-      audioLabel,
-      audio::getPadAudioName(padIndex, fileName, sizeof(fileName))
-          ? fileName
-          : "Keine Audiodatei");
-  lv_obj_set_size(audioLabel, 360, 22);
-  lv_label_set_long_mode(audioLabel, LV_LABEL_LONG_DOT);
-  lv_obj_set_style_text_color(audioLabel, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_center(audioLabel);
+  const bool hasFile =
+      audio::getPadAudioName(padIndex, fileName, sizeof(fileName));
 
-  nameKeyboard = lv_keyboard_create(mainScreen);
+  // Mit zugewiesener Datei teilt sich die Zeile in Dateiname und Zuschneiden.
+  const int audioButtonWidth = hasFile ? 252 : 390;
+  lv_obj_t* audioButton = createTextButton(
+      dialog, hasFile ? fileName : "Keine Audiodatei", 23, 222,
+      audioButtonWidth, 42, handleAudioFileButton);
+  lv_obj_t* audioLabel = lv_obj_get_child(audioButton, 0);
+  lv_obj_set_size(audioLabel, audioButtonWidth - 30, 16);
+  lv_label_set_long_mode(audioLabel, LV_LABEL_LONG_DOT);
+
+  if (hasFile) {
+    createTextButton(
+        dialog, "Zuschneiden", 283, 222, 130, 42, handleTrimButton);
+  }
+
+  nameKeyboard = lv_keyboard_create(dialogLayer);
   lv_obj_set_size(nameKeyboard, SCREEN_WIDTH, 200);
   lv_obj_align(nameKeyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_add_flag(nameKeyboard, LV_OBJ_FLAG_HIDDEN);
@@ -531,6 +597,77 @@ void showPadSettings(int padIndex) {
       nameKeyboard, handleNameKeyboard, LV_EVENT_READY, nullptr);
   lv_obj_add_event_cb(
       nameKeyboard, handleNameKeyboard, LV_EVENT_CANCEL, nullptr);
+}
+
+void showTrimDialog(int padIndex, uint32_t durationMs) {
+  constexpr int dialogWidth = 640;
+  constexpr int dialogHeight = 300;
+  lv_obj_t* dialog = createDialog(
+      padIndex, dialogWidth, dialogHeight, LV_ALIGN_CENTER,
+      "PAD %02d zuschneiden");
+
+  trimLength = static_cast<int>(durationMs / TRIM_STEP_MS);
+  trimSlider = lv_slider_create(dialog);
+  lv_obj_set_size(trimSlider, dialogWidth - 80, 14);
+  lv_obj_align(trimSlider, LV_ALIGN_TOP_MID, 0, 72);
+  // Groessere Trefferflaeche fuer die Bedienung mit dem Finger.
+  lv_obj_set_ext_click_area(trimSlider, 16);
+  lv_slider_set_mode(trimSlider, LV_SLIDER_MODE_RANGE);
+  lv_slider_set_range(trimSlider, 0, trimLength);
+  lv_obj_add_style(trimSlider, &accentStyle, LV_PART_INDICATOR);
+  lv_obj_add_style(trimSlider, &accentStyle, LV_PART_KNOB);
+  lv_obj_add_event_cb(
+      trimSlider, handleTrimSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+
+  // Zwei gleich aufgebaute Gruppen: links der Start, rechts das Ende.
+  lv_obj_t** const timeLabels[] = {&trimStartLabel, &trimEndLabel};
+  const char* const captions[] = {"Start", "Ende"};
+  for (int i = 0; i < 2; ++i) {
+    const int left = 40 + i * 300;
+    lv_obj_t* caption = lv_label_create(dialog);
+    lv_label_set_text(caption, captions[i]);
+    lv_obj_set_pos(caption, left, 112);
+
+    for (int direction : {-1, 1}) {
+      lv_obj_t* button = createTextButton(
+          dialog, direction < 0 ? LV_SYMBOL_MINUS : LV_SYMBOL_PLUS,
+          direction < 0 ? left : left + 200, 134, 60, 48, nullptr);
+      void* action = reinterpret_cast<void*>(
+          static_cast<intptr_t>(direction * (i + 1)));
+      lv_obj_add_event_cb(
+          button, handleTrimStep, LV_EVENT_SHORT_CLICKED, action);
+      lv_obj_add_event_cb(
+          button, handleTrimStep, LV_EVENT_LONG_PRESSED_REPEAT, action);
+    }
+
+    lv_obj_t* timeLabel = lv_label_create(dialog);
+    lv_obj_set_width(timeLabel, 130);
+    // Mittig zu den Tasten, auch wenn lange Zeiten zwei Zeilen brauchen.
+    lv_obj_align(timeLabel, LV_ALIGN_LEFT_MID, left + 65, 158 - dialogHeight / 2);
+    lv_obj_set_style_text_align(timeLabel, LV_TEXT_ALIGN_CENTER, 0);
+    *timeLabels[i] = timeLabel;
+  }
+
+  trimStatusLabel = lv_label_create(dialog);
+  lv_obj_align(trimStatusLabel, LV_ALIGN_TOP_MID, 0, 198);
+
+  createTextButton(dialog, "Anhoeren", 40, 230, 176, 46, handleTrimPreview);
+  createTextButton(dialog, "Zuruecksetzen", 232, 230, 176, 46, handleTrimReset);
+  createTextButton(dialog, "Speichern", 424, 230, 176, 46, handleTrimSave);
+
+  // Gespeicherten Ausschnitt laden. Passt er nicht mehr zur Datei, gilt wie bei
+  // der Wiedergabe die ganze Datei.
+  const audio::PadTrim saved = audio::getPadTrim(padIndex);
+  const int savedStart = static_cast<int>(saved.startMs / TRIM_STEP_MS);
+  const int savedEnd = static_cast<int>(saved.endMs / TRIM_STEP_MS);
+  trimStart = 0;
+  trimEnd = trimLength;
+  if (savedStart < trimLength) {
+    if (savedEnd > 0) setTrimRange(trimStart, savedEnd);
+    setTrimRange(savedStart, trimEnd);
+  } else {
+    setTrimRange(trimStart, trimEnd);
+  }
 }
 
 } // namespace gui

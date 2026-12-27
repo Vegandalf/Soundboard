@@ -6,7 +6,5 @@
       "envManager": "ms-python.python:venv",
       "packageManager": "ms-python.python:pip"
     }
-  ],
-  "cmake.sourceDirectory": "/home/linkolas/Code/Soundboard/Soundboard/simulator",
-  "cmake.autoDetectSourceDirectory": false
+  ]
 }

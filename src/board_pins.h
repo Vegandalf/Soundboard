@@ -36,7 +36,10 @@ constexpr uint8_t LCD_BACKLIGHT_EXPANDER_PIN = 2;
 constexpr uint8_t LCD_RESET_EXPANDER_PIN = 3;
 constexpr uint8_t SD_CS_EXPANDER_PIN = 4;
 constexpr uint8_t USB_CAN_EXPANDER_PIN = 5;
-constexpr uint8_t CH422G_ADDRESS = 0x24;
+// Der CH422G belegt je Register eine eigene I2C-Adresse.
+constexpr uint8_t CH422G_ADDRESS = 0x24;         // Betriebsart
+constexpr uint8_t CH422G_OPEN_DRAIN_ADDRESS = 0x23;  // Ausgaenge OC0 bis OC3
+constexpr uint8_t CH422G_OUTPUT_ADDRESS = 0x38;  // Ausgaenge EXIO0 bis EXIO7
 
 constexpr uint8_t SD_MOSI_PIN = 11;
 constexpr uint8_t SD_MISO_PIN = 13;
@@ -45,11 +48,3 @@ constexpr uint8_t SD_SCK_PIN = 12;
 constexpr uint8_t I2S_BCK_PIN = 15;
 constexpr uint8_t I2S_LCK_PIN = 16;
 constexpr uint8_t I2S_DIN_PIN = 6;
-
-constexpr uint8_t RS485_TX_PIN = 15;
-constexpr uint8_t RS485_RX_PIN = 16;
-constexpr uint8_t CAN_TX_PIN = 20;
-constexpr uint8_t CAN_RX_PIN = 19;
-
-constexpr uint8_t UART2_RX_PIN = 16;
-constexpr uint8_t UART2_TX_PIN = 15;

@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string>
 
 namespace audio {
 constexpr int PAD_COUNT = 16;
@@ -19,16 +20,32 @@ enum class PadColor : uint8_t {
 };
 constexpr size_t PAD_COLOR_COUNT = 6;
 
+// Abgespielter Ausschnitt einer Datei. endMs == 0 bedeutet: bis zum Dateiende.
+struct PadTrim {
+  uint32_t startMs;
+  uint32_t endMs;
+};
+
 void initAudio();
-void update();
-bool isReady();
-bool hasPadAudio(int padIndex);
+// Index des gerade spielenden Pads oder -1.
+int getPlayingPad();
+// Startet den Sound im Audio-Task und ersetzt einen laufenden. Liefert false,
+// wenn dem Pad keine vorhandene Datei zugewiesen ist.
 bool triggerPad(int padIndex);
+// Spielt einen noch nicht gespeicherten Ausschnitt zur Probe ab.
+bool previewPad(int padIndex, PadTrim trim);
+// Laenge der ganzen Datei; 0, wenn sie fehlt oder nicht lesbar ist.
+uint32_t getPadDurationMs(int padIndex);
+PadTrim getPadTrim(int padIndex);
+bool setPadTrim(int padIndex, PadTrim trim);
+// Eine andere Datei setzt den Ausschnitt des Pads zurueck.
 bool assignPad(int padIndex, const char* fileName);
 bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize);
 bool getPadName(int padIndex, char* buffer, size_t bufferSize);
+// Ein leerer Name stellt den Standardnamen wieder her.
 bool setPadName(int padIndex, const char* name);
 PadColor getPadColor(int padIndex);
 bool setPadColor(int padIndex, PadColor color);
-int listAudioFiles(char* buffer, int bufferSize);
+// Dateinamen der WAV- und MP3-Dateien, durch Zeilenumbrueche getrennt.
+std::string listAudioFiles();
 }
