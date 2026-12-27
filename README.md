@@ -56,9 +56,25 @@ Neustart hinweg bestehen, wenn mindestens eines ihrer Pads eingerichtet wurde.
 Waehrend ein Sound laeuft, zeigt ein Balken unten auf dem Pad den Fortschritt, bei
 zugeschnittenen Sounds bezogen auf den Ausschnitt.
 
-Ein erneuter kurzer Druck auf das spielende Pad stoppt den Sound.
+Bis zu vier Sounds spielen gleichzeitig. Beim fuenften endet der aelteste. Werden
+mehrere laute Sounds zusammen zu laut, senkt die Firmware die Lautstaerke kurz ab,
+statt zu verzerren.
 
-Es wird jeweils nur ein Sound gleichzeitig abgespielt.
+Der **Modus** in den Pad-Einstellungen legt fest, was ein erneuter kurzer Druck auf
+ein spielendes Pad bewirkt; jeder Druck auf die Schaltflaeche waehlt den naechsten:
+
+- **Stopp**: beendet den Sound.
+- **Neustart**: spielt ihn von vorn.
+- **Schleife**: Der Sound wiederholt sich endlos, bis er durch einen Druck endet.
+
+Die **Blende** (aus, 1 s oder 3 s) blendet den Sound am Anfang ein sowie am Ende und
+beim Stoppen aus. Auch ohne Blende wird beim Stoppen und an Schnittkanten einige
+Millisekunden lang geglaettet, damit es nicht knackt.
+
+**Pad leeren** setzt nach einer Rueckfrage alles zurueck: Sound, Name, Farbe,
+Zuschnitt, Modus und Blende. Die Datei auf der Karte bleibt erhalten.
+
+Dateinamen und Pad-Namen koennen Umlaute, ß und westeuropaeische Akzente enthalten.
 
 ### PCM5102A-DAC anschliessen
 

@@ -2,58 +2,34 @@
 #include <SPI.h>
 #include <SD.h>
 #include <Preferences.h>
-#include <ESP_I2S.h>
-#include <esp_heap_caps.h>
-#include <atomic>
 
 #include "board_pins.h"
 #include "audio.h"
 #include "audio_file.h"
+#include "mixer.h"
 
 namespace audio {
 
 namespace {
 
-I2SClass i2s(I2S_NUM_0);
 Preferences preferences;
 bool sdReady = false;
+
+// Alle Stimmen des Mischers samt Reserve, dazu Zugriffe der Oberflaeche.
+constexpr uint8_t MAX_OPEN_FILES = 10;
 
 struct Pad {
   char file[128];
   char name[PAD_NAME_BUFFER_SIZE];
   PadColor color;
+  PadMode mode;
+  uint8_t fade;
   PadTrim trim;
 };
 
 // Jede Seite belegt gut 4 KB und liegt im reichlich vorhandenen PSRAM.
 Pad* pages[MAX_PAGES] = {};
 int pageCount = 0;
-
-// Auftrag an den Audio-Task. Der Pfad wird kopiert, damit der Task nicht auf
-// die Pads zugreift, waehrend die GUI eine Zuordnung aendert.
-struct PlayRequest {
-  int padIndex;  // -1 stoppt nur die laufende Wiedergabe.
-  char path[128];
-  PadTrim trim;
-};
-
-// Der DMA-Puffer von ESP_I2S fasst 6 Deskriptoren mit je 240 Frames.
-constexpr size_t I2S_DMA_FRAMES = 6 * 240;
-constexpr uint32_t AUDIO_TASK_STACK_SIZE = 10240;
-constexpr UBaseType_t AUDIO_TASK_PRIORITY = 5;
-// Die Arduino-Schleife mit der GUI laeuft auf Kern 1.
-constexpr BaseType_t AUDIO_TASK_CORE = 0;
-
-QueueHandle_t playQueue = nullptr;
-std::atomic<int> playingPad{-1};
-// Fuer die Fortschrittsanzeige; geschrieben nur vom Audio-Task.
-std::atomic<uint32_t> playedFrames{0};
-std::atomic<uint32_t> totalFrames{0};
-
-// Ab hier: Zustand, den nach dem Start nur noch der Audio-Task verwendet.
-AudioFile activeFile;
-size_t remainingFrames = 0;
-size_t remainingSilence = 0;
 
 Pad* findPad(int padIndex) {
   if (padIndex < 0 || padIndex >= pageCount * PADS_PER_PAGE) return nullptr;
@@ -91,6 +67,33 @@ bool storeTrim(int padIndex, PadTrim trim) {
   return saved;
 }
 
+// Farbe, Modus und Blende teilen sich ein Byte: Bit 0-2, 3-4 und 5-6. Unter dem
+// Schluessel "color" gespeicherte aeltere Werte enthalten nur die Farbe und
+// bleiben dadurch gueltig.
+bool storeOptions(int padIndex, PadColor color, PadMode mode, int fade) {
+  Pad* pad = findPad(padIndex);
+  if (pad == nullptr || !openStorage()) return false;
+  const uint8_t packed = static_cast<uint8_t>(color) |
+                         static_cast<uint8_t>(mode) << 3 | fade << 5;
+  const size_t written = preferences.putUChar(PadKey("color", padIndex), packed);
+  preferences.end();
+  if (written == 0) return false;
+
+  pad->color = color;
+  pad->mode = mode;
+  pad->fade = fade;
+  return true;
+}
+
+void loadOptions(Pad& pad, uint8_t packed) {
+  const int color = packed & 7;
+  const int mode = (packed >> 3) & 3;
+  const int fade = (packed >> 5) & 3;
+  if (color < static_cast<int>(PAD_COLOR_COUNT)) pad.color = static_cast<PadColor>(color);
+  if (mode < PAD_MODE_COUNT) pad.mode = static_cast<PadMode>(mode);
+  if (fade < FADE_COUNT) pad.fade = fade;
+}
+
 bool hasPadAudio(int padIndex) {
   const Pad* pad = findPad(padIndex);
   return pad != nullptr && pad->file[0] != '\0' && sdReady &&
@@ -118,8 +121,8 @@ bool loadLastPage() {
     if (stored.length() < sizeof(pad.name)) {
       stored.toCharArray(pad.name, sizeof(pad.name));
     }
-    const uint8_t color = preferences.getUChar(colorKey, 0);
-    if (color < PAD_COLOR_COUNT) pad.color = static_cast<PadColor>(color);
+    const uint8_t options = preferences.getUChar(colorKey, 0);
+    loadOptions(pad, options);
     PadTrim trim = {};
     if (preferences.isKey(trimKey) &&
         preferences.getBytes(trimKey, &trim, sizeof(trim)) == sizeof(trim) &&
@@ -127,7 +130,7 @@ bool loadLastPage() {
       pad.trim = trim;
     }
     found = found || pad.file[0] != '\0' || pad.name[0] != '\0' ||
-            pad.color != PadColor::Magenta;
+            options != 0;
   }
   preferences.end();
   return found;
@@ -146,119 +149,13 @@ void loadPages() {
   }
 }
 
-void stopPlayback() {
-  activeFile.close();
-  remainingFrames = 0;
-  remainingSilence = 0;
-  i2s.end();
-  playingPad = -1;
-}
-
-void startPlayback(const PlayRequest& request) {
-  stopPlayback();
-  if (request.padIndex < 0) return;
-
-  if (!activeFile.open(request.path)) {
-    Serial0.printf("Audio: unable to play %s\n", request.path);
-    return;
-  }
-
-  const uint32_t sampleRate = activeFile.sampleRate();
-  const uint16_t channels = activeFile.channels();
-  const uint64_t frameCount = activeFile.frameCount();
-  const auto toFrame = [&](uint32_t ms) {
-    return min(static_cast<uint64_t>(ms) * sampleRate / 1000, frameCount);
-  };
-  uint64_t start = toFrame(request.trim.startMs);
-  // Ohne festgelegtes Ende wird gelesen, bis die Datei wirklich zu Ende ist.
-  uint64_t end = request.trim.endMs == 0 ? UINT32_MAX : toFrame(request.trim.endMs);
-  // Passt der Ausschnitt nicht mehr, weil die Datei auf der Karte durch eine
-  // kuerzere ersetzt wurde, wird sie ganz abgespielt.
-  if (start >= min(end, frameCount)) {
-    start = 0;
-    end = UINT32_MAX;
-  }
-  if (!activeFile.seek(start)) {
-    Serial0.printf("Audio: seek failed in %s\n", request.path);
-    stopPlayback();
-    return;
-  }
-
-  i2s.setPins(I2S_BCK_PIN, I2S_LCK_PIN, I2S_DIN_PIN);
-  if (!i2s.begin(
-          I2S_MODE_STD,
-          sampleRate,
-          I2S_DATA_BIT_WIDTH_16BIT,
-          channels == 2 ? I2S_SLOT_MODE_STEREO : I2S_SLOT_MODE_MONO)) {
-    Serial0.println("Audio: I2S initialization failed");
-    stopPlayback();
-    return;
-  }
-
-  remainingFrames = end - start;
-  playedFrames = 0;
-  totalFrames = min(end, frameCount) - start;
-  // Stille in Groesse des DMA-Puffers schiebt am Ende die letzten Samples
-  // hinaus, bevor I2S beendet wird.
-  remainingSilence = I2S_DMA_FRAMES;
-  playingPad = request.padIndex;
-  Serial0.printf("Audio: playing %s at %lu Hz\n",
-                 request.path, static_cast<unsigned long>(sampleRate));
-}
-
-// Gibt den naechsten Block aus. i2s.write blockiert, bis Platz im DMA-Puffer
-// ist, und gibt damit den Takt vor.
-void streamNextBlock() {
-  static int16_t buffer[2048];
-  const size_t frameBytes = activeFile.channels() * sizeof(int16_t);
-  const size_t bufferFrames = sizeof(buffer) / frameBytes;
-  size_t frames = 0;
-
-  if (remainingFrames > 0) {
-    frames = activeFile.read(buffer, min(remainingFrames, bufferFrames));
-    remainingFrames = frames == 0 ? 0 : remainingFrames - frames;
-    if (frames == 0) return;
-    playedFrames += frames;
-  } else if (remainingSilence > 0) {
-    frames = min(remainingSilence, bufferFrames);
-    memset(buffer, 0, frames * frameBytes);
-    remainingSilence -= frames;
-  } else {
-    stopPlayback();
-    return;
-  }
-
-  if (i2s.write(reinterpret_cast<uint8_t*>(buffer), frames * frameBytes) == 0) {
-    Serial0.println("Audio: I2S write failed");
-    stopPlayback();
-  }
-}
-
-// Eigener Task, damit lange Zeichenvorgaenge der GUI den Ton nicht unterbrechen.
-void audioTask(void*) {
-  PlayRequest request;
-  while (true) {
-    // Ohne laufenden Sound schlaeft der Task bis zum naechsten Auftrag.
-    const TickType_t waitTime = playingPad < 0 ? portMAX_DELAY : 0;
-    if (xQueueReceive(playQueue, &request, waitTime) == pdTRUE) {
-      startPlayback(request);
-    }
-    if (playingPad >= 0) streamNextBlock();
-  }
-}
-
 } // namespace
 
 void initAudio() {
-  // Bloecke bis 10 KB zuerst im internen RAM anlegen (Standard: 4 KB). Dort
-  // arbeitet der MP3-Decoder schneller als im PSRAM; ist er voll, wird weiterhin
-  // auf den PSRAM ausgewichen.
-  heap_caps_malloc_extmem_enable(10 * 1024);
-
   // SD-CS liegt am Portexpander und ist seit dem Displaystart aktiv.
   SPI.setHwCs(false);
   SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, -1);
-  sdReady = SD.begin(-1, SPI, 40000000);
+  sdReady = SD.begin(-1, SPI, 40000000, "/sd", MAX_OPEN_FILES);
 
   if (sdReady && !SD.exists(AUDIO_FOLDER)) {
     SD.mkdir(AUDIO_FOLDER);
@@ -266,13 +163,7 @@ void initAudio() {
 
   loadPages();
 
-  playQueue = xQueueCreate(1, sizeof(PlayRequest));
-  if (playQueue == nullptr ||
-      xTaskCreatePinnedToCore(audioTask, "audio", AUDIO_TASK_STACK_SIZE, nullptr,
-                              AUDIO_TASK_PRIORITY, nullptr,
-                              AUDIO_TASK_CORE) != pdPASS) {
-    Serial0.println("Audio: task creation failed");
-  }
+  if (!mixer::begin()) Serial0.println("Audio: output initialization failed");
 
   Serial0.printf("Audio: SD %s, folder %s\n",
                  sdReady ? "ready" : "not found", AUDIO_FOLDER);
@@ -290,16 +181,8 @@ bool addPage() {
   return true;
 }
 
-int getPlayingPad() {
-  return playingPad;
-}
-
-int getPlayingProgress(int steps) {
-  const uint64_t total = totalFrames;
-  if (total == 0) return 0;
-  // Die Gesamtlaenge ist bei manchen MP3s nur geschaetzt.
-  const uint64_t played = min<uint64_t>(playedFrames, total);
-  return static_cast<int>(played * steps / total);
+int getPadProgress(int padIndex, int steps) {
+  return mixer::getProgress(padIndex, steps);
 }
 
 bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
@@ -354,42 +237,63 @@ PadColor getPadColor(int padIndex) {
 }
 
 bool setPadColor(int padIndex, PadColor color) {
+  return static_cast<size_t>(color) < PAD_COLOR_COUNT &&
+         storeOptions(padIndex, color, getPadMode(padIndex), getPadFade(padIndex));
+}
+
+PadMode getPadMode(int padIndex) {
+  const Pad* pad = findPad(padIndex);
+  return pad == nullptr ? PadMode::Stop : pad->mode;
+}
+
+bool setPadMode(int padIndex, PadMode mode) {
+  return static_cast<int>(mode) < PAD_MODE_COUNT &&
+         storeOptions(padIndex, getPadColor(padIndex), mode, getPadFade(padIndex));
+}
+
+int getPadFade(int padIndex) {
+  const Pad* pad = findPad(padIndex);
+  return pad == nullptr ? 0 : pad->fade;
+}
+
+bool setPadFade(int padIndex, int fade) {
+  return fade >= 0 && fade < FADE_COUNT &&
+         storeOptions(padIndex, getPadColor(padIndex), getPadMode(padIndex), fade);
+}
+
+bool clearPad(int padIndex) {
   Pad* pad = findPad(padIndex);
-  if (pad == nullptr || static_cast<size_t>(color) >= PAD_COLOR_COUNT ||
-      !openStorage()) {
-    return false;
+  if (pad == nullptr || !openStorage()) return false;
+  bool cleared = true;
+  for (const char* prefix : {"pad", "name", "color", "trim"}) {
+    const PadKey key(prefix, padIndex);
+    if (preferences.isKey(key) && !preferences.remove(key)) cleared = false;
   }
-
-  const size_t written =
-      preferences.putUChar(
-          PadKey("color", padIndex), static_cast<uint8_t>(color));
   preferences.end();
-  if (written == 0) return false;
+  if (!cleared) return false;
 
-  pad->color = color;
+  mixer::stop(padIndex, 0);
+  *pad = {};
   return true;
 }
 
 bool triggerPad(int padIndex) {
-  if (padIndex >= 0 && playingPad == padIndex) {
-    PlayRequest request = {};
-    request.padIndex = -1;
-    return xQueueOverwrite(playQueue, &request) == pdTRUE;
+  const PadMode mode = getPadMode(padIndex);
+  const uint32_t fadeMs = FADE_TIMES_MS[getPadFade(padIndex)];
+  if (mode != PadMode::Restart && getPadProgress(padIndex, 1) >= 0) {
+    mixer::stop(padIndex, fadeMs);
+    return true;
   }
-  return previewPad(padIndex, getPadTrim(padIndex));
+  if (!hasPadAudio(padIndex)) return false;
+  mixer::play(padIndex, findPad(padIndex)->file, getPadTrim(padIndex),
+              mode == PadMode::Loop, fadeMs);
+  return true;
 }
 
 bool previewPad(int padIndex, PadTrim trim) {
-  if (playQueue == nullptr || !isValidTrim(trim) || !hasPadAudio(padIndex)) {
-    return false;
-  }
-
-  PlayRequest request = {};
-  request.padIndex = padIndex;
-  request.trim = trim;
-  strncpy(request.path, findPad(padIndex)->file, sizeof(request.path) - 1);
-  // Ein noch nicht begonnener aelterer Auftrag wird ersetzt.
-  return xQueueOverwrite(playQueue, &request) == pdTRUE;
+  if (!isValidTrim(trim) || !hasPadAudio(padIndex)) return false;
+  mixer::play(padIndex, findPad(padIndex)->file, trim, false, 0);
+  return true;
 }
 
 uint32_t getPadDurationMs(int padIndex) {

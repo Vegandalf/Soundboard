@@ -20,7 +20,11 @@ class AudioFile {
 
   bool open(const char* path);
   void close();
-  bool seek(uint32_t frame);
+  // Springt zu einem Frame. In MP3s mit variabler Bitrate kann das dauern;
+  // advanceSeek erledigt es in kleinen Schritten und liefert true, sobald gelesen
+  // werden kann. Ohne diese Aufrufe holt read den Rest auf einmal nach.
+  void seek(uint32_t frame);
+  bool advanceSeek();
   // Liefert die Zahl gelesener Frames; 0 am Ende oder bei einem Fehler.
   size_t read(int16_t* samples, size_t maxFrames);
 
@@ -34,7 +38,7 @@ class AudioFile {
 
   bool openWav();
   bool openMp3(const char* path);
-  bool seekMp3(uint32_t frame);
+  void seekMp3(uint32_t frame);
   size_t readMp3(int16_t* samples, size_t maxFrames);
 
   File file_;

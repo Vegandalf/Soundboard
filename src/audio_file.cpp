@@ -67,9 +67,12 @@ bool parseMp3Header(const uint8_t* data, Mp3Header& header) {
   return true;
 }
 
+// So viele Bloecke werden beim Springen je Schritt gelesen (rund 25 KB).
+constexpr uint32_t MP3_SEEK_STEP_BLOCKS = 64;
+
 // Merkt sich gefundene Sprungziele. Bei variabler Bitrate muessen dafuer alle
 // Bloecke davor gelesen werden; das soll nicht bei jedem Druck passieren.
-// Wird nur vom Audio-Task verwendet, da nur er in Dateien springt.
+// Wird nur vom lesenden Audio-Task verwendet, da nur er in Dateien springt.
 struct SeekCacheEntry {
   std::string path;
   size_t fileSize = 0;
@@ -95,6 +98,9 @@ struct AudioFile::Mp3State {
   size_t pcmEnd = 0;
   // Nach einem Sprung noch zu verwerfende Frames.
   size_t framesToSkip = 0;
+  // Laufender Sprung bei variabler Bitrate: Zielblock und noch zu lesende Bloecke.
+  uint32_t seekBlock = 0;
+  uint32_t seekBlocksLeft = 0;
 
   ~Mp3State() { resetDecoder(); }
 
@@ -202,9 +208,12 @@ void AudioFile::close() {
   dataEnd_ = 0;
 }
 
-bool AudioFile::seek(uint32_t frame) {
-  if (mp3_) return seekMp3(frame);
-  return file_.seek(dataStart_ + static_cast<size_t>(min(frame, frameCount_)) *
+void AudioFile::seek(uint32_t frame) {
+  if (mp3_) {
+    seekMp3(frame);
+    return;
+  }
+  file_.seek(dataStart_ + static_cast<size_t>(min(frame, frameCount_)) *
                                      channels_ * sizeof(int16_t));
 }
 
@@ -335,10 +344,11 @@ bool AudioFile::openMp3(const char* path) {
                  sampleRate_ / header.bitrate / header.frames;
   }
   frameCount_ = blockCount * header.frames;
-  return seekMp3(0);
+  seekMp3(0);
+  return true;
 }
 
-bool AudioFile::seekMp3(uint32_t frame) {
+void AudioFile::seekMp3(uint32_t frame) {
   Mp3State& mp3 = *mp3_;
   const Mp3Header& format = mp3.format;
   mp3.resetDecoder();
@@ -347,8 +357,9 @@ bool AudioFile::seekMp3(uint32_t frame) {
   const uint32_t block =
       targetBlock > MP3_PREROLL_BLOCKS ? targetBlock - MP3_PREROLL_BLOCKS : 0;
   mp3.framesToSkip = frame - block * format.frames;
+  mp3.seekBlocksLeft = 0;
   mp3.jumpTo(file_, dataStart_);
-  if (block == 0) return true;
+  if (block == 0) return;
 
   Mp3Header header = {};
   if (!mp3.variableBitrate) {
@@ -356,32 +367,47 @@ bool AudioFile::seekMp3(uint32_t frame) {
     // Vorlauf gleichen unterschiedlich verteilte Fuellbytes aus.
     const uint64_t offset = static_cast<uint64_t>(block) * format.frames / 8 *
                             format.bitrate / format.sampleRate;
-    if (offset >= dataEnd_ - dataStart_) return false;
-    mp3.jumpTo(file_, dataStart_ + static_cast<size_t>(offset) - 2);
-    return mp3.findBlock(file_, dataEnd_, MP3_MAX_BLOCK_BYTES * 2, true, header);
+    mp3.jumpTo(file_, min<uint64_t>(dataStart_ + offset - 2, dataEnd_));
+    mp3.findBlock(file_, dataEnd_, MP3_MAX_BLOCK_BYTES * 2, true, header);
+    return;
   }
 
   for (const SeekCacheEntry& entry : seekCache) {
     if (entry.block == block && entry.fileSize == file_.size() &&
         entry.path == mp3.path) {
       mp3.jumpTo(file_, entry.position);
+      return;
+    }
+  }
+  mp3.seekBlock = mp3.seekBlocksLeft = block;
+}
+
+bool AudioFile::advanceSeek() {
+  if (!mp3_ || mp3_->seekBlocksLeft == 0) return true;
+
+  Mp3State& mp3 = *mp3_;
+  Mp3Header header = {};
+  for (uint32_t i = 0; i < MP3_SEEK_STEP_BLOCKS && mp3.seekBlocksLeft > 0; ++i) {
+    if (!mp3.findBlock(file_, dataEnd_, MP3_SYNC_SEARCH_BYTES, false, header)) {
+      // Die Datei ist kuerzer als angegeben; read meldet dann das Ende.
+      mp3.seekBlocksLeft = 0;
       return true;
     }
-  }
-  for (uint32_t i = 0; i < block; ++i) {
-    if (!mp3.findBlock(file_, dataEnd_, MP3_SYNC_SEARCH_BYTES, false, header)) {
-      return false;
-    }
     mp3.inputStart += header.bytes;
+    --mp3.seekBlocksLeft;
   }
+  if (mp3.seekBlocksLeft > 0) return false;
+
   seekCache[nextSeekCacheEntry] = {
-      mp3.path, file_.size(), block, mp3.position(file_)};
+      mp3.path, file_.size(), mp3.seekBlock, mp3.position(file_)};
   nextSeekCacheEntry =
       (nextSeekCacheEntry + 1) % (sizeof(seekCache) / sizeof(seekCache[0]));
   return true;
 }
 
 size_t AudioFile::readMp3(int16_t* samples, size_t maxFrames) {
+  while (!advanceSeek()) {}
+
   Mp3State& mp3 = *mp3_;
   if (mp3.decoder == nullptr) {
     mp3.decoder = MP3InitDecoder();

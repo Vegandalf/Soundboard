@@ -47,12 +47,12 @@ lv_obj_t* trimSlider = nullptr;
 lv_obj_t* trimStartLabel = nullptr;
 lv_obj_t* trimEndLabel = nullptr;
 lv_obj_t* trimStatusLabel = nullptr;
-// Ein gemeinsamer Fortschrittsbalken, der auf das spielende Pad gesetzt wird.
+// Fortschrittsbalken der sichtbaren Pads. Ein Pad hat nur einen, solange es spielt.
 constexpr int PROGRESS_WIDTH = 156;
-lv_obj_t* progressBar = nullptr;
-int progressSlot = -1;
+lv_obj_t* progressBars[PAD_COUNT] = {};
 int activeDialogPadIndex = -1;
-int highlightedPadIndex = -1;
+// Der erste Druck auf "Pad leeren" fragt nur nach.
+bool clearRequested = false;
 bool selectionReturnsToSettings = false;
 
 // Der Zuschnitt wird in Schritten von 10 ms bearbeitet.
@@ -68,6 +68,27 @@ int trimEnd = 0;
 // Beschriftungen erben die Textfarbe von ihrer Schaltflaeche.
 lv_style_t accentStyle;
 lv_style_t accentBorderStyle;
+
+// Deutsche Tastatur; die Sondertasten entsprechen der Tastatur von LVGL.
+const char* KEYBOARD_LOWER[] = {
+    "1#", "q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü", LV_SYMBOL_BACKSPACE, "\n",
+    "ABC", "a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä", LV_SYMBOL_NEW_LINE, "\n",
+    "_", "-", "y", "x", "c", "v", "b", "n", "m", "ß", ".", ",", ":", "\n",
+    LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""};
+const char* KEYBOARD_UPPER[] = {
+    "1#", "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ü", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ö", "Ä", LV_SYMBOL_NEW_LINE, "\n",
+    "_", "-", "Y", "X", "C", "V", "B", "N", "M", "ß", ".", ",", ":", "\n",
+    LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""};
+// Tastenbreiten; Sondertasten sind hervorgehoben und wiederholen sich nicht.
+constexpr lv_btnmatrix_ctrl_t KEY_SPECIAL = LV_KEYBOARD_CTRL_BTN_FLAGS;
+constexpr lv_btnmatrix_ctrl_t KEY_MARKED = LV_BTNMATRIX_CTRL_CHECKED;
+constexpr lv_btnmatrix_ctrl_t KEYBOARD_KEYS[] = {
+    KEY_SPECIAL | 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, KEY_MARKED | 7,
+    KEY_SPECIAL | 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, KEY_MARKED | 7,
+    KEY_MARKED | 1, KEY_MARKED | 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    KEY_MARKED | 1, KEY_MARKED | 1, KEY_MARKED | 1,
+    KEY_SPECIAL | 2, KEY_MARKED | 2, 6, KEY_MARKED | 2, KEY_SPECIAL | 2};
 
 // Position eines Pads auf der sichtbaren Seite oder -1.
 int visibleSlot(int padIndex) {
@@ -130,13 +151,36 @@ void updatePadStyle(int padIndex) {
   lv_obj_set_style_bg_color(button, padColorValue(color), LV_PART_MAIN);
   lv_obj_set_style_bg_color(button, padColorValue(color), PRESSED_MAIN_SELECTOR);
   lv_obj_set_style_border_width(
-      button, highlightedPadIndex == padIndex ? 3 : 0, LV_PART_MAIN);
+      button, progressBars[slot] != nullptr ? 3 : 0, LV_PART_MAIN);
   const lv_color_t labelColor = lv_color_hex(padLabelColor(color));
   lv_obj_set_style_text_color(padLabels[slot], labelColor, 0);
-  if (highlightedPadIndex == padIndex) {
-    lv_obj_set_style_bg_color(progressBar, labelColor, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(progressBar, labelColor, LV_PART_INDICATOR);
+  if (progressBars[slot] != nullptr) {
+    lv_obj_set_style_bg_color(progressBars[slot], labelColor, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(progressBars[slot], labelColor, LV_PART_INDICATOR);
   }
+}
+
+// Zeigt Rand und Fortschrittsbalken eines spielenden Pads oder entfernt sie.
+// progress ist -1, wenn das Pad nicht spielt.
+void updatePadProgress(int slot, int progress) {
+  lv_obj_t*& bar = progressBars[slot];
+  if ((progress >= 0) != (bar != nullptr)) {
+    if (bar != nullptr) {
+      lv_obj_del(bar);
+      bar = nullptr;
+    } else {
+      // Ein Schritt je Pixel: Neu gezeichnet wird nur bei sichtbarer Aenderung.
+      bar = lv_bar_create(padButtons[slot]);
+      lv_obj_set_size(bar, PROGRESS_WIDTH, 8);
+      lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+      lv_bar_set_range(bar, 0, PROGRESS_WIDTH);
+      lv_obj_set_style_bg_opa(bar, LV_OPA_30, LV_PART_MAIN);
+      // Beruehrungen gehen an das Pad darunter.
+      lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    }
+    updatePadStyle(currentPage * PAD_COUNT + slot);
+  }
+  if (bar != nullptr) lv_bar_set_value(bar, progress, LV_ANIM_OFF);
 }
 
 void showPage(int page) {
@@ -148,6 +192,7 @@ void showPage(int page) {
   }
   lv_label_set_text_fmt(
       pageLabel, "Seite %d / %d", page + 1, audio::getPageCount());
+  updatePlayback();
 }
 
 // Nach links wischen blaettert vor und legt nach der letzten Seite eine neue an,
@@ -180,6 +225,7 @@ void closeDialogs() {
   for (lv_obj_t*& button : padColorButtons) button = nullptr;
   activeDialogPadIndex = -1;
   selectionReturnsToSettings = false;
+  clearRequested = false;
 }
 
 void handleDialogClosed(lv_event_t*) {
@@ -222,7 +268,7 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   // Text und Farbe setzt showPage.
   lv_obj_t* label = lv_label_create(button);
   lv_obj_set_width(label, padWidth - 16);
-  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_center(label);
   padLabels[index] = label;
@@ -383,7 +429,7 @@ void handleTrimStep(lv_event_t* event) {
 void handleTrimPreview(lv_event_t* event) {
   (void)event;
   if (!audio::previewPad(activeDialogPadIndex, currentTrim())) {
-    lv_label_set_text(trimStatusLabel, "Abspielen nicht moeglich");
+    lv_label_set_text(trimStatusLabel, "Abspielen nicht möglich");
   }
 }
 
@@ -459,7 +505,7 @@ void handlePadColorSelected(lv_event_t* event) {
   const intptr_t selected = reinterpret_cast<intptr_t>(
       lv_event_get_user_data(event));
   if (selected < 0 || selected >= audio::PAD_COLOR_COUNT) {
-    lv_label_set_text(nameStatusLabel, "Ungueltige Farbe");
+    lv_label_set_text(nameStatusLabel, "Ungültige Farbe");
     return;
   }
 
@@ -484,6 +530,62 @@ void handleAudioFileButton(lv_event_t* event) {
   }
 }
 
+void setButtonText(lv_obj_t* button, const char* text) {
+  lv_label_set_text(lv_obj_get_child(button, 0), text);
+}
+
+void showModeText(lv_obj_t* button, int padIndex) {
+  const char* const texts[] = {
+      "Modus: Stopp", "Modus: Neustart", "Modus: Schleife"};
+  setButtonText(button, texts[static_cast<int>(audio::getPadMode(padIndex))]);
+}
+
+void showFadeText(lv_obj_t* button, int padIndex) {
+  const uint32_t seconds =
+      audio::FADE_TIMES_MS[audio::getPadFade(padIndex)] / 1000;
+  setButtonText(
+      button, seconds == 0
+                  ? "Blende: aus"
+                  : ("Blende: " + std::to_string(seconds) + " s").c_str());
+}
+
+// Modus und Blende wechseln bei jedem Druck zur naechsten Auswahl.
+void handleModeButton(lv_event_t* event) {
+  const int next = (static_cast<int>(audio::getPadMode(activeDialogPadIndex)) + 1) %
+                   audio::PAD_MODE_COUNT;
+  const bool saved = audio::setPadMode(
+      activeDialogPadIndex, static_cast<audio::PadMode>(next));
+  lv_label_set_text(
+      nameStatusLabel, saved ? "" : "Modus konnte nicht gespeichert werden");
+  showModeText(lv_event_get_target(event), activeDialogPadIndex);
+}
+
+void handleFadeButton(lv_event_t* event) {
+  const int next =
+      (audio::getPadFade(activeDialogPadIndex) + 1) % audio::FADE_COUNT;
+  const bool saved = audio::setPadFade(activeDialogPadIndex, next);
+  lv_label_set_text(
+      nameStatusLabel, saved ? "" : "Blende konnte nicht gespeichert werden");
+  showFadeText(lv_event_get_target(event), activeDialogPadIndex);
+}
+
+void handleClearButton(lv_event_t* event) {
+  if (!clearRequested) {
+    clearRequested = true;
+    setButtonText(lv_event_get_target(event), "Wirklich leeren?");
+    return;
+  }
+
+  const int padIndex = activeDialogPadIndex;
+  if (!audio::clearPad(padIndex)) {
+    lv_label_set_text(nameStatusLabel, "Pad konnte nicht geleert werden");
+    return;
+  }
+  closeDialogs();
+  updatePadLabel(padIndex);
+  updatePadStyle(padIndex);
+}
+
 void initGui(lv_event_cb_t padClickedCallback) {
   lv_style_init(&accentStyle);
   lv_style_init(&accentBorderStyle);
@@ -506,15 +608,6 @@ void initGui(lv_event_cb_t padClickedCallback) {
   lv_obj_set_style_text_color(pageLabel, lv_color_hex(COLOR_WHITE), 0);
   lv_obj_align(pageLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
 
-  // Ein Schritt je Pixel: Neu gezeichnet wird nur bei sichtbarer Aenderung.
-  progressBar = lv_bar_create(mainScreen);
-  lv_obj_set_size(progressBar, PROGRESS_WIDTH, 8);
-  lv_bar_set_range(progressBar, 0, PROGRESS_WIDTH);
-  lv_obj_set_style_bg_opa(progressBar, LV_OPA_30, LV_PART_MAIN);
-  lv_obj_add_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
-  // Beruehrungen gehen an das Pad darunter.
-  lv_obj_clear_flag(progressBar, LV_OBJ_FLAG_CLICKABLE);
-
   lv_obj_clear_flag(mainScreen, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(mainScreen, handleSwipe, LV_EVENT_GESTURE, nullptr);
   showPage(0);
@@ -529,28 +622,10 @@ int getEventPadIndex(lv_event_t* event) {
 }
 
 void updatePlayback() {
-  const int padIndex = audio::getPlayingPad();
-  if (padIndex != highlightedPadIndex) {
-    const int previousPadIndex = highlightedPadIndex;
-    highlightedPadIndex = padIndex;
-    updatePadStyle(previousPadIndex);
-    updatePadStyle(padIndex);
-  }
-
-  // Spielt nichts oder ein Pad einer anderen Seite, ist der Balken versteckt.
-  const int slot = visibleSlot(padIndex);
-  if (slot != progressSlot) {
-    progressSlot = slot;
-    if (slot < 0) {
-      lv_obj_add_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
-    } else {
-      lv_obj_align_to(progressBar, padButtons[slot], LV_ALIGN_BOTTOM_MID, 0, -10);
-      lv_obj_clear_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
-    }
-  }
-  if (slot >= 0) {
-    lv_bar_set_value(
-        progressBar, audio::getPlayingProgress(PROGRESS_WIDTH), LV_ANIM_OFF);
+  for (int slot = 0; slot < PAD_COUNT; ++slot) {
+    updatePadProgress(
+        slot,
+        audio::getPadProgress(currentPage * PAD_COUNT + slot, PROGRESS_WIDTH));
   }
 }
 
@@ -560,7 +635,7 @@ void showAudioSelection(int padIndex, bool returnToSettings) {
   if (!fileList.empty()) fileOptions += "\n" + fileList;
 
   lv_obj_t* dialog = createDialog(
-      padIndex, 360, 150, LV_ALIGN_CENTER, "Audio fuer PAD %02d waehlen");
+      padIndex, 360, 150, LV_ALIGN_CENTER, "Audio für PAD %02d wählen");
   selectionReturnsToSettings = returnToSettings;
 
   lv_obj_t* audioDropdown = lv_dropdown_create(dialog);
@@ -583,7 +658,7 @@ void showAudioSelection(int padIndex, bool returnToSettings) {
 
 void showPadSettings(int padIndex) {
   lv_obj_t* dialog = createDialog(
-      padIndex, 440, 280, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
+      padIndex, 440, 386, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
 
   nameTextArea = lv_textarea_create(dialog);
   lv_obj_set_size(nameTextArea, 390, 36);
@@ -658,7 +733,17 @@ void showPadSettings(int padIndex) {
         dialog, "Zuschneiden", 283, 222, 130, 42, handleTrimButton);
   }
 
+  showModeText(
+      createTextButton(dialog, "", 23, 276, 191, 42, handleModeButton), padIndex);
+  showFadeText(
+      createTextButton(dialog, "", 222, 276, 191, 42, handleFadeButton), padIndex);
+  createTextButton(dialog, "Pad leeren", 23, 330, 390, 42, handleClearButton);
+
   nameKeyboard = lv_keyboard_create(dialogLayer);
+  lv_keyboard_set_map(
+      nameKeyboard, LV_KEYBOARD_MODE_TEXT_LOWER, KEYBOARD_LOWER, KEYBOARD_KEYS);
+  lv_keyboard_set_map(
+      nameKeyboard, LV_KEYBOARD_MODE_TEXT_UPPER, KEYBOARD_UPPER, KEYBOARD_KEYS);
   lv_obj_set_size(nameKeyboard, SCREEN_WIDTH, 200);
   lv_obj_align(nameKeyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_add_flag(nameKeyboard, LV_OBJ_FLAG_HIDDEN);
@@ -720,8 +805,8 @@ void showTrimDialog(int padIndex, uint32_t durationMs) {
   trimStatusLabel = lv_label_create(dialog);
   lv_obj_align(trimStatusLabel, LV_ALIGN_TOP_MID, 0, 198);
 
-  createTextButton(dialog, "Anhoeren", 40, 230, 176, 46, handleTrimPreview);
-  createTextButton(dialog, "Zuruecksetzen", 232, 230, 176, 46, handleTrimReset);
+  createTextButton(dialog, "Anhören", 40, 230, 176, 46, handleTrimPreview);
+  createTextButton(dialog, "Zurücksetzen", 232, 230, 176, 46, handleTrimReset);
   createTextButton(dialog, "Speichern", 424, 230, 176, 46, handleTrimSave);
 
   // Gespeicherten Ausschnitt laden. Passt er nicht mehr zur Datei, gilt wie bei

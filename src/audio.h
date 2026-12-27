@@ -21,6 +21,22 @@ enum class PadColor : uint8_t {
 };
 constexpr size_t PAD_COLOR_COUNT = 6;
 
+// Was ein erneuter Druck auf ein spielendes Pad bewirkt. Loop wiederholt den Sound
+// endlos und wird ebenfalls durch einen Druck gestoppt.
+enum class PadMode : uint8_t {
+  Stop,
+  Restart,
+  Loop,
+};
+constexpr int PAD_MODE_COUNT = 3;
+
+// Auswaehlbare Ein- und Ausblendzeiten.
+constexpr uint32_t FADE_TIMES_MS[] = {0, 1000, 3000};
+constexpr int FADE_COUNT = 3;
+
+// So viele Sounds koennen gleichzeitig spielen.
+constexpr int MAX_PLAYING = 4;
+
 // Abgespielter Ausschnitt einer Datei. endMs == 0 bedeutet: bis zum Dateiende.
 struct PadTrim {
   uint32_t startMs;
@@ -33,14 +49,12 @@ int getPageCount();
 // Haengt eine leere Seite an. Dauerhaft bleibt sie erst, wenn eines ihrer Pads
 // eingerichtet wird. Liefert false, wenn die Hoechstzahl erreicht ist.
 bool addPage();
-// Index des gerade spielenden Pads oder -1.
-int getPlayingPad();
-// Fortschritt des laufenden Sounds von 0 bis steps. Bei zugeschnittenen Sounds
-// zaehlt nur der Ausschnitt.
-int getPlayingProgress(int steps);
-// Startet den Sound im Audio-Task und ersetzt einen laufenden. Spielt das Pad
-// bereits, wird es stattdessen gestoppt. Liefert false, wenn dem Pad keine
-// vorhandene Datei zugewiesen ist.
+// Fortschritt eines Pads von 0 bis steps oder -1, wenn es nicht spielt. Bei
+// zugeschnittenen Sounds zaehlt nur der Ausschnitt.
+int getPadProgress(int padIndex, int steps);
+// Reagiert auf einen kurzen Druck: startet den Sound zusaetzlich zu laufenden oder
+// stoppt das Pad je nach Modus. Liefert false, wenn dem Pad keine vorhandene Datei
+// zugewiesen ist.
 bool triggerPad(int padIndex);
 // Spielt einen noch nicht gespeicherten Ausschnitt zur Probe ab.
 bool previewPad(int padIndex, PadTrim trim);
@@ -56,6 +70,13 @@ bool getPadName(int padIndex, char* buffer, size_t bufferSize);
 bool setPadName(int padIndex, const char* name);
 PadColor getPadColor(int padIndex);
 bool setPadColor(int padIndex, PadColor color);
+PadMode getPadMode(int padIndex);
+bool setPadMode(int padIndex, PadMode mode);
+// Index in FADE_TIMES_MS.
+int getPadFade(int padIndex);
+bool setPadFade(int padIndex, int fade);
+// Stoppt das Pad und setzt Sound, Name, Farbe, Zuschnitt, Modus und Blende zurueck.
+bool clearPad(int padIndex);
 // Dateinamen der WAV- und MP3-Dateien, durch Zeilenumbrueche getrennt.
 std::string listAudioFiles();
 }
