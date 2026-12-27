@@ -56,6 +56,8 @@ Neustart hinweg bestehen, wenn mindestens eines ihrer Pads eingerichtet wurde.
 Waehrend ein Sound laeuft, zeigt ein Balken unten auf dem Pad den Fortschritt, bei
 zugeschnittenen Sounds bezogen auf den Ausschnitt.
 
+Ein erneuter kurzer Druck auf das spielende Pad stoppt den Sound.
+
 Es wird jeweils nur ein Sound gleichzeitig abgespielt.
 
 ### PCM5102A-DAC anschliessen

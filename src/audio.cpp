@@ -32,7 +32,7 @@ int pageCount = 0;
 // Auftrag an den Audio-Task. Der Pfad wird kopiert, damit der Task nicht auf
 // die Pads zugreift, waehrend die GUI eine Zuordnung aendert.
 struct PlayRequest {
-  int padIndex;
+  int padIndex;  // -1 stoppt nur die laufende Wiedergabe.
   char path[128];
   PadTrim trim;
 };
@@ -156,6 +156,7 @@ void stopPlayback() {
 
 void startPlayback(const PlayRequest& request) {
   stopPlayback();
+  if (request.padIndex < 0) return;
 
   if (!activeFile.open(request.path)) {
     Serial0.printf("Audio: unable to play %s\n", request.path);
@@ -370,6 +371,11 @@ bool setPadColor(int padIndex, PadColor color) {
 }
 
 bool triggerPad(int padIndex) {
+  if (padIndex >= 0 && playingPad == padIndex) {
+    PlayRequest request = {};
+    request.padIndex = -1;
+    return xQueueOverwrite(playQueue, &request) == pdTRUE;
+  }
   return previewPad(padIndex, getPadTrim(padIndex));
 }
 

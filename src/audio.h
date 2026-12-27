@@ -38,8 +38,9 @@ int getPlayingPad();
 // Fortschritt des laufenden Sounds von 0 bis steps. Bei zugeschnittenen Sounds
 // zaehlt nur der Ausschnitt.
 int getPlayingProgress(int steps);
-// Startet den Sound im Audio-Task und ersetzt einen laufenden. Liefert false,
-// wenn dem Pad keine vorhandene Datei zugewiesen ist.
+// Startet den Sound im Audio-Task und ersetzt einen laufenden. Spielt das Pad
+// bereits, wird es stattdessen gestoppt. Liefert false, wenn dem Pad keine
+// vorhandene Datei zugewiesen ist.
 bool triggerPad(int padIndex);
 // Spielt einen noch nicht gespeicherten Ausschnitt zur Probe ab.
 bool previewPad(int padIndex, PadTrim trim);
