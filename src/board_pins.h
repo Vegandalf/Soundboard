@@ -45,6 +45,10 @@ constexpr uint8_t SD_MOSI_PIN = 11;
 constexpr uint8_t SD_MISO_PIN = 13;
 constexpr uint8_t SD_SCK_PIN = 12;
 
-constexpr uint8_t I2S_BCK_PIN = 15;
-constexpr uint8_t I2S_LCK_PIN = 16;
+// Stecker UART2 (TXD und RXD) und Sensor AD. GPIO 15 und 16 sind ungeeignet: Dort
+// haengt der RS485-Baustein, der auf GPIO 15 selbst sendet.
+// In der TXD-Leitung sitzt auf dem Board ein Widerstand mit 499 Ohm, daher liegt
+// der schnelle Takt BCK auf RXD.
+constexpr uint8_t I2S_BCK_PIN = 44;
+constexpr uint8_t I2S_LCK_PIN = 43;
 constexpr uint8_t I2S_DIN_PIN = 6;

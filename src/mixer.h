@@ -8,7 +8,7 @@
 // Oberflaeche gedacht und kehren sofort zurueck.
 namespace audio::mixer {
 
-// Startet I2S und die beiden Audio-Tasks.
+// Startet die beiden Audio-Tasks.
 bool begin();
 
 // Startet eine Datei fuer ein Pad. Spielt das Pad bereits, wird es ersetzt; sind

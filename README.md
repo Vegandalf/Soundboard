@@ -82,13 +82,18 @@ Die Firmware gibt die folgende I2S-Belegung fuer den externen PCM5102A aus:
 
 | ESP32-S3-Touch-LCD-7 | PCM5102A-Modul |
 | --- | --- |
-| GPIO 15 (I2S BCK) | BCK / BCLK |
-| GPIO 16 (I2S LCK) | LCK / LRCK / WS |
-| GPIO 6 (I2S DIN) | DIN |
+| UART2, RXD (GPIO 44, I2S BCK) | BCK / BCLK |
+| UART2, TXD (GPIO 43, I2S LCK) | LCK / LRCK / WS |
+| Sensor AD, AD (GPIO 6, I2S DIN) | DIN |
 | GND | GND |
 | GND | SCK |
 | GND | FMT |
 | 3.3 V | XMT / XSMT |
+
+Der UART-Schalter auf dem Board muss zum Abspielen auf **UART2** stehen, zum
+Flashen auf **UART1**. Nach dem ersten abgespielten Sound endet das Protokoll ueber
+USB bis zum naechsten Neustart, weil der Ton dieselben Pins verwendet. GPIO 15 und
+16 sind ungeeignet, weil dort der RS485-Baustein des Boards angeschlossen ist.
 
 Die Versorgungsspannung des DAC-Moduls ist nicht in der Firmware festgelegt;
 hierfuer die Spezifikation des verwendeten PCM5102A-Moduls beachten.

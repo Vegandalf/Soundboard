@@ -386,10 +386,23 @@ void limitBlock(const int32_t* sum, int16_t* output, float& gain) {
   }
 }
 
+// BCK und LCK teilen sich die Pins mit dem Protokoll ueber USB. Die Ausgabe
+// startet daher erst mit dem ersten Sound; ab dann gibt es kein Protokoll mehr.
+void startOutput() {
+  Serial0.println("Audio: output starts, log ends");
+  Serial0.flush();
+  Serial0.end();
+  i2s.setPins(I2S_BCK_PIN, I2S_LCK_PIN, I2S_DIN_PIN);
+  i2s.begin(I2S_MODE_STD, OUTPUT_RATE, I2S_DATA_BIT_WIDTH_16BIT,
+            I2S_SLOT_MODE_STEREO);
+}
+
 void runMixer(void*) {
   static int32_t sum[BLOCK_FRAMES * 2];
   static int16_t output[BLOCK_FRAMES * 2];
   float gain = 1;
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  startOutput();
   while (true) {
     bool playing = false;
     memset(sum, 0, sizeof(sum));
@@ -421,10 +434,7 @@ bool begin() {
         static_cast<int16_t*>(ps_malloc(SOURCE_FRAMES * 2 * sizeof(int16_t)));
     if (voice.fifo == nullptr || voice.source == nullptr) return false;
   }
-  i2s.setPins(I2S_BCK_PIN, I2S_LCK_PIN, I2S_DIN_PIN);
-  return i2s.begin(I2S_MODE_STD, OUTPUT_RATE, I2S_DATA_BIT_WIDTH_16BIT,
-                   I2S_SLOT_MODE_STEREO) &&
-         xTaskCreatePinnedToCore(runMixer, "mixer", 4096, nullptr, MIXER_PRIORITY,
+  return xTaskCreatePinnedToCore(runMixer, "mixer", 4096, nullptr, MIXER_PRIORITY,
                                  &mixerTask, TASK_CORE) == pdPASS &&
          xTaskCreatePinnedToCore(runReader, "reader", 10240, nullptr,
                                  READER_PRIORITY, &readerTask, TASK_CORE) == pdPASS;
