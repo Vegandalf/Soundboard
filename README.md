@@ -53,6 +53,9 @@ letzten Seite entsteht dabei eine neue. Wischen nach rechts blaettert zurueck.
 Moeglich sind bis zu 3 Seiten. Eine neue Seite bleibt nur dann ueber einen
 Neustart hinweg bestehen, wenn mindestens eines ihrer Pads eingerichtet wurde.
 
+Waehrend ein Sound laeuft, zeigt ein Balken unten auf dem Pad den Fortschritt, bei
+zugeschnittenen Sounds bezogen auf den Ausschnitt.
+
 Es wird jeweils nur ein Sound gleichzeitig abgespielt.
 
 ### PCM5102A-DAC anschliessen

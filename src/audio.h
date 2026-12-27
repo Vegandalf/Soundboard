@@ -35,6 +35,9 @@ int getPageCount();
 bool addPage();
 // Index des gerade spielenden Pads oder -1.
 int getPlayingPad();
+// Fortschritt des laufenden Sounds von 0 bis steps. Bei zugeschnittenen Sounds
+// zaehlt nur der Ausschnitt.
+int getPlayingProgress(int steps);
 // Startet den Sound im Audio-Task und ersetzt einen laufenden. Liefert false,
 // wenn dem Pad keine vorhandene Datei zugewiesen ist.
 bool triggerPad(int padIndex);

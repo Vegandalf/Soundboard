@@ -46,6 +46,9 @@ constexpr BaseType_t AUDIO_TASK_CORE = 0;
 
 QueueHandle_t playQueue = nullptr;
 std::atomic<int> playingPad{-1};
+// Fuer die Fortschrittsanzeige; geschrieben nur vom Audio-Task.
+std::atomic<uint32_t> playedFrames{0};
+std::atomic<uint32_t> totalFrames{0};
 
 // Ab hier: Zustand, den nach dem Start nur noch der Audio-Task verwendet.
 AudioFile activeFile;
@@ -192,6 +195,8 @@ void startPlayback(const PlayRequest& request) {
   }
 
   remainingFrames = end - start;
+  playedFrames = 0;
+  totalFrames = min(end, frameCount) - start;
   // Stille in Groesse des DMA-Puffers schiebt am Ende die letzten Samples
   // hinaus, bevor I2S beendet wird.
   remainingSilence = I2S_DMA_FRAMES;
@@ -212,6 +217,7 @@ void streamNextBlock() {
     frames = activeFile.read(buffer, min(remainingFrames, bufferFrames));
     remainingFrames = frames == 0 ? 0 : remainingFrames - frames;
     if (frames == 0) return;
+    playedFrames += frames;
   } else if (remainingSilence > 0) {
     frames = min(remainingSilence, bufferFrames);
     memset(buffer, 0, frames * frameBytes);
@@ -285,6 +291,14 @@ bool addPage() {
 
 int getPlayingPad() {
   return playingPad;
+}
+
+int getPlayingProgress(int steps) {
+  const uint64_t total = totalFrames;
+  if (total == 0) return 0;
+  // Die Gesamtlaenge ist bei manchen MP3s nur geschaetzt.
+  const uint64_t played = min<uint64_t>(playedFrames, total);
+  return static_cast<int>(played * steps / total);
 }
 
 bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {

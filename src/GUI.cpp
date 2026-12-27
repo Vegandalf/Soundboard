@@ -47,6 +47,10 @@ lv_obj_t* trimSlider = nullptr;
 lv_obj_t* trimStartLabel = nullptr;
 lv_obj_t* trimEndLabel = nullptr;
 lv_obj_t* trimStatusLabel = nullptr;
+// Ein gemeinsamer Fortschrittsbalken, der auf das spielende Pad gesetzt wird.
+constexpr int PROGRESS_WIDTH = 156;
+lv_obj_t* progressBar = nullptr;
+int progressSlot = -1;
 int activeDialogPadIndex = -1;
 int highlightedPadIndex = -1;
 bool selectionReturnsToSettings = false;
@@ -127,8 +131,12 @@ void updatePadStyle(int padIndex) {
   lv_obj_set_style_bg_color(button, padColorValue(color), PRESSED_MAIN_SELECTOR);
   lv_obj_set_style_border_width(
       button, highlightedPadIndex == padIndex ? 3 : 0, LV_PART_MAIN);
-  lv_obj_set_style_text_color(
-      padLabels[slot], lv_color_hex(padLabelColor(color)), 0);
+  const lv_color_t labelColor = lv_color_hex(padLabelColor(color));
+  lv_obj_set_style_text_color(padLabels[slot], labelColor, 0);
+  if (highlightedPadIndex == padIndex) {
+    lv_obj_set_style_bg_color(progressBar, labelColor, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(progressBar, labelColor, LV_PART_INDICATOR);
+  }
 }
 
 void showPage(int page) {
@@ -497,6 +505,16 @@ void initGui(lv_event_cb_t padClickedCallback) {
   pageLabel = lv_label_create(mainScreen);
   lv_obj_set_style_text_color(pageLabel, lv_color_hex(COLOR_WHITE), 0);
   lv_obj_align(pageLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
+
+  // Ein Schritt je Pixel: Neu gezeichnet wird nur bei sichtbarer Aenderung.
+  progressBar = lv_bar_create(mainScreen);
+  lv_obj_set_size(progressBar, PROGRESS_WIDTH, 8);
+  lv_bar_set_range(progressBar, 0, PROGRESS_WIDTH);
+  lv_obj_set_style_bg_opa(progressBar, LV_OPA_30, LV_PART_MAIN);
+  lv_obj_add_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
+  // Beruehrungen gehen an das Pad darunter.
+  lv_obj_clear_flag(progressBar, LV_OBJ_FLAG_CLICKABLE);
+
   lv_obj_clear_flag(mainScreen, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(mainScreen, handleSwipe, LV_EVENT_GESTURE, nullptr);
   showPage(0);
@@ -510,12 +528,30 @@ int getEventPadIndex(lv_event_t* event) {
   return currentPage * PAD_COUNT + static_cast<int>(slot);
 }
 
-// Aktualisiert nur die Darstellung der Pads; die Ausloeselogik liegt in engine.
-void showPlayingPad(int padIndex) {
-  const int previousPadIndex = highlightedPadIndex;
-  highlightedPadIndex = padIndex;
-  updatePadStyle(previousPadIndex);
-  updatePadStyle(padIndex);
+void updatePlayback() {
+  const int padIndex = audio::getPlayingPad();
+  if (padIndex != highlightedPadIndex) {
+    const int previousPadIndex = highlightedPadIndex;
+    highlightedPadIndex = padIndex;
+    updatePadStyle(previousPadIndex);
+    updatePadStyle(padIndex);
+  }
+
+  // Spielt nichts oder ein Pad einer anderen Seite, ist der Balken versteckt.
+  const int slot = visibleSlot(padIndex);
+  if (slot != progressSlot) {
+    progressSlot = slot;
+    if (slot < 0) {
+      lv_obj_add_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_align_to(progressBar, padButtons[slot], LV_ALIGN_BOTTOM_MID, 0, -10);
+      lv_obj_clear_flag(progressBar, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  if (slot >= 0) {
+    lv_bar_set_value(
+        progressBar, audio::getPlayingProgress(PROGRESS_WIDTH), LV_ANIM_OFF);
+  }
 }
 
 void showAudioSelection(int padIndex, bool returnToSettings) {

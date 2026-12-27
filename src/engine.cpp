@@ -326,16 +326,10 @@ void update() {
     return;
   }
 
-  // Die Markierung folgt der tatsaechlichen Wiedergabe.
-  static int shownPad = -1;
-  const int playingPad = audio::getPlayingPad();
-  if (playingPad != shownPad) {
-    shownPad = playingPad;
-    gui::showPlayingPad(playingPad);
-  }
+  gui::updatePlayback();
 
   // LVGL meldet, wann es wieder etwas zu tun gibt. Bis dahin schlaeft der Task,
-  // hoechstens aber so kurz, dass die Markierung unmerklich verzoegert ist.
+  // hoechstens aber so kurz, dass Markierung und Fortschritt fluessig folgen.
   const uint32_t idleMs = lv_timer_handler();
   delay(std::clamp<uint32_t>(idleMs, 1, 10));
 }
