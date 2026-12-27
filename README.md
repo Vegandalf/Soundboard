@@ -48,6 +48,11 @@ den Ausschnitt zur Probe, uebernommen wird er erst mit **Speichern**. Die Datei 
 der Karte bleibt unveraendert; der Ausschnitt gilt nur fuer dieses Pad und wird
 zurueckgesetzt, sobald dem Pad eine andere Datei zugewiesen wird.
 
+Wischen nach links blaettert zur naechsten Seite mit 16 weiteren Pads; auf der
+letzten Seite entsteht dabei eine neue. Wischen nach rechts blaettert zurueck.
+Moeglich sind bis zu 3 Seiten. Eine neue Seite bleibt nur dann ueber einen
+Neustart hinweg bestehen, wenn mindestens eines ihrer Pads eingerichtet wurde.
+
 Es wird jeweils nur ein Sound gleichzeitig abgespielt.
 
 ### PCM5102A-DAC anschliessen

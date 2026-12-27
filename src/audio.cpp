@@ -17,13 +17,20 @@ namespace {
 I2SClass i2s(I2S_NUM_0);
 Preferences preferences;
 bool sdReady = false;
-char padFiles[PAD_COUNT][128] = {};
-char padNames[PAD_COUNT][PAD_NAME_BUFFER_SIZE] = {};
-PadColor padColors[PAD_COUNT] = {};
-PadTrim padTrims[PAD_COUNT] = {};
+
+struct Pad {
+  char file[128];
+  char name[PAD_NAME_BUFFER_SIZE];
+  PadColor color;
+  PadTrim trim;
+};
+
+// Jede Seite belegt gut 4 KB und liegt im reichlich vorhandenen PSRAM.
+Pad* pages[MAX_PAGES] = {};
+int pageCount = 0;
 
 // Auftrag an den Audio-Task. Der Pfad wird kopiert, damit der Task nicht auf
-// padFiles zugreift, waehrend die GUI eine Zuordnung aendert.
+// die Pads zugreift, waehrend die GUI eine Zuordnung aendert.
 struct PlayRequest {
   int padIndex;
   char path[128];
@@ -45,61 +52,95 @@ AudioFile activeFile;
 size_t remainingFrames = 0;
 size_t remainingSilence = 0;
 
+Pad* findPad(int padIndex) {
+  if (padIndex < 0 || padIndex >= pageCount * PADS_PER_PAGE) return nullptr;
+  return &pages[padIndex / PADS_PER_PAGE][padIndex % PADS_PER_PAGE];
+}
+
+bool openStorage() {
+  return preferences.begin("soundboard", false);
+}
+
+// Schluessel eines Pads im Einstellungsspeicher, zum Beispiel "color12".
+struct PadKey {
+  char text[12];
+  PadKey(const char* prefix, int padIndex) {
+    snprintf(text, sizeof(text), "%s%d", prefix, padIndex);
+  }
+  operator const char*() const { return text; }
+};
+
 bool isValidTrim(PadTrim trim) {
   return trim.endMs == 0 || trim.endMs > trim.startMs;
 }
 
 // Ohne Ausschnitt wird kein Eintrag gespeichert.
 bool storeTrim(int padIndex, PadTrim trim) {
-  if (!preferences.begin("soundboard", false)) return false;
-  char key[8];
-  snprintf(key, sizeof(key), "trim%d", padIndex);
+  Pad* pad = findPad(padIndex);
+  if (pad == nullptr || !openStorage()) return false;
+  const PadKey key("trim", padIndex);
   const bool saved =
       trim.startMs == 0 && trim.endMs == 0
           ? !preferences.isKey(key) || preferences.remove(key)
           : preferences.putBytes(key, &trim, sizeof(trim)) == sizeof(trim);
   preferences.end();
-  if (saved) padTrims[padIndex] = trim;
+  if (saved) pad->trim = trim;
   return saved;
 }
 
 bool hasPadAudio(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return false;
-  if (padFiles[padIndex][0] == '\0') return false;
-  return sdReady && SD.exists(padFiles[padIndex]);
+  const Pad* pad = findPad(padIndex);
+  return pad != nullptr && pad->file[0] != '\0' && sdReady &&
+         SD.exists(pad->file);
 }
 
-void loadPadAssignments() {
-  preferences.begin("soundboard", false);
-  for (int i = 0; i < PAD_COUNT; ++i) {
-    char key[8];
-    snprintf(key, sizeof(key), "pad%d", i);
-    String stored = preferences.getString(key, "");
-    if (stored.length() > 0 && stored.length() < sizeof(padFiles[i])) {
-      stored.toCharArray(padFiles[i], sizeof(padFiles[i]));
-    }
+// Liefert, ob auf der letzten Seite etwas gespeichert ist.
+bool loadLastPage() {
+  const int firstPad = (pageCount - 1) * PADS_PER_PAGE;
+  if (!openStorage()) return false;
 
-    snprintf(key, sizeof(key), "name%d", i);
-    stored = preferences.getString(key, "");
-    if (stored.length() < sizeof(padNames[i])) {
-      stored.toCharArray(padNames[i], sizeof(padNames[i]));
-    }
+  bool found = false;
+  for (int i = firstPad; i < firstPad + PADS_PER_PAGE; ++i) {
+    Pad& pad = *findPad(i);
+    const PadKey fileKey("pad", i);
+    const PadKey nameKey("name", i);
+    const PadKey colorKey("color", i);
+    const PadKey trimKey("trim", i);
 
-    snprintf(key, sizeof(key), "color%d", i);
-    const uint8_t storedColor = preferences.getUChar(key, 0);
-    if (storedColor < PAD_COLOR_COUNT) {
-      padColors[i] = static_cast<PadColor>(storedColor);
+    String stored = preferences.getString(fileKey, "");
+    if (stored.length() < sizeof(pad.file)) {
+      stored.toCharArray(pad.file, sizeof(pad.file));
     }
-
-    snprintf(key, sizeof(key), "trim%d", i);
+    stored = preferences.getString(nameKey, "");
+    if (stored.length() < sizeof(pad.name)) {
+      stored.toCharArray(pad.name, sizeof(pad.name));
+    }
+    const uint8_t color = preferences.getUChar(colorKey, 0);
+    if (color < PAD_COLOR_COUNT) pad.color = static_cast<PadColor>(color);
     PadTrim trim = {};
-    if (preferences.isKey(key) &&
-        preferences.getBytes(key, &trim, sizeof(trim)) == sizeof(trim) &&
+    if (preferences.isKey(trimKey) &&
+        preferences.getBytes(trimKey, &trim, sizeof(trim)) == sizeof(trim) &&
         isValidTrim(trim)) {
-      padTrims[i] = trim;
+      pad.trim = trim;
     }
+    found = found || pad.file[0] != '\0' || pad.name[0] != '\0' ||
+            pad.color != PadColor::Magenta;
   }
   preferences.end();
+  return found;
+}
+
+void loadPages() {
+  // Leere Seiten am Ende fallen weg, leere dazwischen bleiben.
+  int lastUsedPage = 0;
+  while (addPage()) {
+    if (loadLastPage()) lastUsedPage = pageCount - 1;
+  }
+  while (pageCount > lastUsedPage + 1) {
+    --pageCount;
+    free(pages[pageCount]);
+    pages[pageCount] = nullptr;
+  }
 }
 
 void stopPlayback() {
@@ -216,7 +257,7 @@ void initAudio() {
     SD.mkdir(AUDIO_FOLDER);
   }
 
-  loadPadAssignments();
+  loadPages();
 
   playQueue = xQueueCreate(1, sizeof(PlayRequest));
   if (playQueue == nullptr ||
@@ -230,6 +271,18 @@ void initAudio() {
                  sdReady ? "ready" : "not found", AUDIO_FOLDER);
 }
 
+int getPageCount() {
+  return pageCount;
+}
+
+bool addPage() {
+  if (pageCount >= MAX_PAGES) return false;
+  Pad* page = static_cast<Pad*>(ps_calloc(PADS_PER_PAGE, sizeof(Pad)));
+  if (page == nullptr) return false;
+  pages[pageCount++] = page;
+  return true;
+}
+
 int getPlayingPad() {
   return playingPad;
 }
@@ -237,13 +290,11 @@ int getPlayingPad() {
 bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
   if (buffer == nullptr || bufferSize == 0) return false;
   buffer[0] = '\0';
-  if (padIndex < 0 || padIndex >= PAD_COUNT ||
-      padFiles[padIndex][0] == '\0') {
-    return false;
-  }
+  const Pad* pad = findPad(padIndex);
+  if (pad == nullptr || pad->file[0] == '\0') return false;
 
-  const char* fileName = strrchr(padFiles[padIndex], '/');
-  fileName = fileName == nullptr ? padFiles[padIndex] : fileName + 1;
+  const char* fileName = strrchr(pad->file, '/');
+  fileName = fileName == nullptr ? pad->file : fileName + 1;
   const int written = snprintf(buffer, bufferSize, "%s", fileName);
   return written >= 0 && static_cast<size_t>(written) < bufferSize;
 }
@@ -251,9 +302,10 @@ bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
 bool getPadName(int padIndex, char* buffer, size_t bufferSize) {
   if (buffer == nullptr || bufferSize == 0) return false;
   buffer[0] = '\0';
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return false;
+  const Pad* pad = findPad(padIndex);
+  if (pad == nullptr) return false;
 
-  const char* name = padNames[padIndex];
+  const char* name = pad->name;
   const int written =
       name[0] == '\0'
           ? snprintf(buffer, bufferSize, "PAD %02d", padIndex + 1)
@@ -262,14 +314,13 @@ bool getPadName(int padIndex, char* buffer, size_t bufferSize) {
 }
 
 bool setPadName(int padIndex, const char* name) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT || name == nullptr ||
-      strlen(name) >= sizeof(padNames[padIndex])) {
+  Pad* pad = findPad(padIndex);
+  if (pad == nullptr || name == nullptr || strlen(name) >= sizeof(pad->name) ||
+      !openStorage()) {
     return false;
   }
 
-  if (!preferences.begin("soundboard", false)) return false;
-  char key[8];
-  snprintf(key, sizeof(key), "name%d", padIndex);
+  const PadKey key("name", padIndex);
   // putString liefert auch bei erfolgreich gespeichertem leerem Text 0. Ein
   // leerer Name loescht daher den Eintrag; das Pad zeigt wieder "PAD xx".
   const bool saved = name[0] == '\0'
@@ -278,31 +329,29 @@ bool setPadName(int padIndex, const char* name) {
   preferences.end();
   if (!saved) return false;
 
-  strncpy(padNames[padIndex], name, sizeof(padNames[padIndex]) - 1);
-  padNames[padIndex][sizeof(padNames[padIndex]) - 1] = '\0';
+  strcpy(pad->name, name);
   return true;
 }
 
 PadColor getPadColor(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return PadColor::Magenta;
-  return padColors[padIndex];
+  const Pad* pad = findPad(padIndex);
+  return pad == nullptr ? PadColor::Magenta : pad->color;
 }
 
 bool setPadColor(int padIndex, PadColor color) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT ||
-      static_cast<size_t>(color) >= PAD_COLOR_COUNT) {
+  Pad* pad = findPad(padIndex);
+  if (pad == nullptr || static_cast<size_t>(color) >= PAD_COLOR_COUNT ||
+      !openStorage()) {
     return false;
   }
 
-  if (!preferences.begin("soundboard", false)) return false;
-  char key[8];
-  snprintf(key, sizeof(key), "color%d", padIndex);
   const size_t written =
-      preferences.putUChar(key, static_cast<uint8_t>(color));
+      preferences.putUChar(
+          PadKey("color", padIndex), static_cast<uint8_t>(color));
   preferences.end();
   if (written == 0) return false;
 
-  padColors[padIndex] = color;
+  pad->color = color;
   return true;
 }
 
@@ -318,7 +367,7 @@ bool previewPad(int padIndex, PadTrim trim) {
   PlayRequest request = {};
   request.padIndex = padIndex;
   request.trim = trim;
-  strncpy(request.path, padFiles[padIndex], sizeof(request.path) - 1);
+  strncpy(request.path, findPad(padIndex)->file, sizeof(request.path) - 1);
   // Ein noch nicht begonnener aelterer Auftrag wird ersetzt.
   return xQueueOverwrite(playQueue, &request) == pdTRUE;
 }
@@ -327,22 +376,22 @@ uint32_t getPadDurationMs(int padIndex) {
   if (!hasPadAudio(padIndex)) return 0;
 
   AudioFile file;
-  if (!file.open(padFiles[padIndex])) return 0;
+  if (!file.open(findPad(padIndex)->file)) return 0;
   return static_cast<uint64_t>(file.frameCount()) * 1000 / file.sampleRate();
 }
 
 PadTrim getPadTrim(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return {};
-  return padTrims[padIndex];
+  const Pad* pad = findPad(padIndex);
+  return pad == nullptr ? PadTrim{} : pad->trim;
 }
 
 bool setPadTrim(int padIndex, PadTrim trim) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT || !isValidTrim(trim)) return false;
-  return storeTrim(padIndex, trim);
+  return isValidTrim(trim) && storeTrim(padIndex, trim);
 }
 
 bool assignPad(int padIndex, const char* fileName) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT || fileName == nullptr ||
+  Pad* pad = findPad(padIndex);
+  if (pad == nullptr || fileName == nullptr ||
       fileName[0] == '\0' || !isAudioFileName(fileName)) {
     return false;
   }
@@ -352,19 +401,16 @@ bool assignPad(int padIndex, const char* fileName) {
   if (!sdReady || !SD.exists(path)) return false;
 
   // Zuerst zuruecksetzen, damit der alte Ausschnitt nie fuer die neue Datei gilt.
-  if (strcmp(path, padFiles[padIndex]) != 0 && !storeTrim(padIndex, {})) {
+  if (strcmp(path, pad->file) != 0 && !storeTrim(padIndex, {})) {
     return false;
   }
 
-  if (!preferences.begin("soundboard", false)) return false;
-  char key[8];
-  snprintf(key, sizeof(key), "pad%d", padIndex);
-  const size_t written = preferences.putString(key, path);
+  if (!openStorage()) return false;
+  const size_t written = preferences.putString(PadKey("pad", padIndex), path);
   preferences.end();
   if (written == 0) return false;
 
-  strncpy(padFiles[padIndex], path, sizeof(padFiles[padIndex]) - 1);
-  padFiles[padIndex][sizeof(padFiles[padIndex]) - 1] = '\0';
+  strcpy(pad->file, path);
   return true;
 }
 

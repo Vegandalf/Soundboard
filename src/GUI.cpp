@@ -17,6 +17,7 @@ constexpr int SCREEN_HEIGHT = 480;
 constexpr int PAD_COLUMNS = 4;
 constexpr int PAD_ROWS = 4;
 constexpr int PAD_COUNT = PAD_COLUMNS * PAD_ROWS;
+static_assert(PAD_COUNT == audio::PADS_PER_PAGE);
 constexpr lv_style_selector_t PRESSED_MAIN_SELECTOR =
     static_cast<lv_style_selector_t>(LV_PART_MAIN) |
     static_cast<lv_style_selector_t>(LV_STATE_PRESSED);
@@ -31,6 +32,9 @@ constexpr uint32_t PAD_COLOR_VALUES[] = {
 // Der Hauptbildschirm und die einzelnen Buttons bleiben gespeichert, damit
 // spaetere Engine-Aktionen gezielt deren Darstellung aendern koennen.
 lv_obj_t* mainScreen = nullptr;
+// Dieselben 16 Buttons zeigen nacheinander die Pads aller Seiten.
+int currentPage = 0;
+lv_obj_t* pageLabel = nullptr;
 lv_obj_t* padButtons[PAD_COUNT] = {};
 lv_obj_t* padLabels[PAD_COUNT] = {};
 lv_obj_t* padColorButtons[audio::PAD_COLOR_COUNT] = {};
@@ -61,14 +65,19 @@ int trimEnd = 0;
 lv_style_t accentStyle;
 lv_style_t accentBorderStyle;
 
+// Position eines Pads auf der sichtbaren Seite oder -1.
+int visibleSlot(int padIndex) {
+  const int slot = padIndex - currentPage * PAD_COUNT;
+  return padIndex >= 0 && slot >= 0 && slot < PAD_COUNT ? slot : -1;
+}
+
 void updatePadLabel(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT || padLabels[padIndex] == nullptr) {
-    return;
-  }
+  const int slot = visibleSlot(padIndex);
+  if (slot < 0) return;
 
   char name[audio::PAD_NAME_BUFFER_SIZE] = {};
   if (audio::getPadName(padIndex, name, sizeof(name))) {
-    lv_label_set_text(padLabels[padIndex], name);
+    lv_label_set_text(padLabels[slot], name);
   }
 }
 
@@ -109,23 +118,45 @@ void updateDialogAccent(audio::PadColor color) {
 }
 
 void updatePadStyle(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT || padButtons[padIndex] == nullptr) {
-    return;
-  }
+  const int slot = visibleSlot(padIndex);
+  if (slot < 0) return;
 
+  lv_obj_t* button = padButtons[slot];
   const audio::PadColor color = audio::getPadColor(padIndex);
-  lv_obj_set_style_bg_color(
-      padButtons[padIndex], padColorValue(color), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(
-      padButtons[padIndex], padColorValue(color),
-      PRESSED_MAIN_SELECTOR);
+  lv_obj_set_style_bg_color(button, padColorValue(color), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(button, padColorValue(color), PRESSED_MAIN_SELECTOR);
   lv_obj_set_style_border_width(
-      padButtons[padIndex], highlightedPadIndex == padIndex ? 3 : 0,
-      LV_PART_MAIN);
-  if (padLabels[padIndex] != nullptr) {
-    lv_obj_set_style_text_color(
-        padLabels[padIndex], lv_color_hex(padLabelColor(color)), 0);
+      button, highlightedPadIndex == padIndex ? 3 : 0, LV_PART_MAIN);
+  lv_obj_set_style_text_color(
+      padLabels[slot], lv_color_hex(padLabelColor(color)), 0);
+}
+
+void showPage(int page) {
+  currentPage = page;
+  for (int slot = 0; slot < PAD_COUNT; ++slot) {
+    lv_obj_clear_state(padButtons[slot], LV_STATE_PRESSED);
+    updatePadLabel(page * PAD_COUNT + slot);
+    updatePadStyle(page * PAD_COUNT + slot);
   }
+  lv_label_set_text_fmt(
+      pageLabel, "Seite %d / %d", page + 1, audio::getPageCount());
+}
+
+// Nach links wischen blaettert vor und legt nach der letzten Seite eine neue an,
+// nach rechts wischen blaettert zurueck.
+void handleSwipe(lv_event_t*) {
+  // Wischen in Dialogen, etwa am Schieberegler, blaettert nicht.
+  if (dialogLayer != nullptr) return;
+
+  lv_indev_t* touch = lv_indev_get_act();
+  const lv_dir_t direction = lv_indev_get_gesture_dir(touch);
+  if (direction != LV_DIR_LEFT && direction != LV_DIR_RIGHT) return;
+  // Das Pad, auf dem das Wischen begann, soll beim Loslassen nicht ausloesen.
+  lv_indev_wait_release(touch);
+
+  const int page = currentPage + (direction == LV_DIR_LEFT ? 1 : -1);
+  if (page < 0 || (page == audio::getPageCount() && !audio::addPage())) return;
+  showPage(page);
 }
 
 void closeDialogs() {
@@ -171,7 +202,7 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
       startY + row * (padHeight + gap));
   lv_obj_set_size(button, padWidth, padHeight);
 
-  // Form und Rand der Schaltflaeche; die Farbe setzt updatePadStyle.
+  // Form und Rand der Schaltflaeche.
   lv_obj_set_style_radius(button, 8, LV_PART_MAIN);
   lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
   lv_obj_set_style_border_width(button, 2, LV_STATE_PRESSED);
@@ -180,13 +211,8 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   lv_obj_set_style_border_color(
       button, lv_color_hex(COLOR_BACKGROUND), LV_STATE_PRESSED);
 
-  // Zeigt den gespeicherten Namen oder die Standard-Padnummer an.
+  // Text und Farbe setzt showPage.
   lv_obj_t* label = lv_label_create(button);
-  char name[audio::PAD_NAME_BUFFER_SIZE] = {};
-  if (!audio::getPadName(index, name, sizeof(name))) {
-    snprintf(name, sizeof(name), "PAD %02d", index + 1);
-  }
-  lv_label_set_text(label, name);
   lv_obj_set_width(label, padWidth - 16);
   lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -194,8 +220,8 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   padLabels[index] = label;
 
   // Verknuepft kurze und lange Druecke mit getrennten LVGL-Ereignissen.
-  // Der nullbasierte Index wird als Event-Nutzdatum gespeichert und spaeter
-  // von der Engine wieder ausgelesen.
+  // Die Position auf der Seite wird als Event-Nutzdatum gespeichert und in
+  // getEventPadIndex wieder ausgelesen.
   lv_obj_add_event_cb(
       button,
       callback,
@@ -466,11 +492,22 @@ void initGui(lv_event_cb_t padClickedCallback) {
   // Die Pad-Anzahl und ihre Anordnung ergeben sich aus dem Raster.
   for (int i = 0; i < PAD_COUNT; ++i) {
     padButtons[i] = createPadButton(mainScreen, i, padClickedCallback);
-    updatePadStyle(i);
   }
+
+  pageLabel = lv_label_create(mainScreen);
+  lv_obj_set_style_text_color(pageLabel, lv_color_hex(COLOR_WHITE), 0);
+  lv_obj_align(pageLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
+  lv_obj_clear_flag(mainScreen, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(mainScreen, handleSwipe, LV_EVENT_GESTURE, nullptr);
+  showPage(0);
 
   // Zeigt den neu angelegten Bildschirm direkt an.
   lv_refr_now(lv_disp_get_default());
+}
+
+int getEventPadIndex(lv_event_t* event) {
+  const intptr_t slot = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+  return currentPage * PAD_COUNT + static_cast<int>(slot);
 }
 
 // Aktualisiert nur die Darstellung der Pads; die Ausloeselogik liegt in engine.
@@ -482,8 +519,6 @@ void showPlayingPad(int padIndex) {
 }
 
 void showAudioSelection(int padIndex, bool returnToSettings) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return;
-
   std::string fileOptions = "Abbrechen";
   const std::string fileList = audio::listAudioFiles();
   if (!fileList.empty()) fileOptions += "\n" + fileList;
@@ -511,8 +546,6 @@ void showAudioSelection(int padIndex, bool returnToSettings) {
 }
 
 void showPadSettings(int padIndex) {
-  if (padIndex < 0 || padIndex >= PAD_COUNT) return;
-
   lv_obj_t* dialog = createDialog(
       padIndex, 440, 280, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
 

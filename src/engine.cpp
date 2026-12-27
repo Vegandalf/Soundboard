@@ -271,6 +271,11 @@ bool initDisplayAndTouch() {
   lv_indev_drv_init(&touchDriver);
   touchDriver.type = LV_INDEV_TYPE_POINTER;
   touchDriver.read_cb = readTouchInput;
+  // Wischen zaehlt ab dieser Strecke in Pixeln, unabhaengig vom Tempo. Mit einer
+  // Mindestgeschwindigkeit wuerde LVGL die Strecke bei jeder Abfrage ohne neuen
+  // Messwert zuruecksetzen.
+  touchDriver.gesture_limit = 70;
+  touchDriver.gesture_min_velocity = 0;
   lv_indev_drv_register(&touchDriver);
 
   Serial0.println("Engine: RGB display and touch initialized");
@@ -278,21 +283,16 @@ bool initDisplayAndTouch() {
 }
 
 void handlePadClicked(lv_event_t* event) {
-  // Pad-ID aus den beim Anlegen des Buttons uebergebenen Eventdaten lesen.
-  const intptr_t padIndex = reinterpret_cast<intptr_t>(
-      lv_event_get_user_data(event));
-  // Schuetzt vor ungueltigen Eventdaten, bevor die Pad-Aktion ausgefuehrt wird.
-  if (padIndex < 0 || padIndex >= audio::PAD_COUNT) return;
-
+  const int padIndex = gui::getEventPadIndex(event);
   if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) {
-    gui::showPadSettings(static_cast<int>(padIndex));
+    gui::showPadSettings(padIndex);
     return;
   }
   if (lv_event_get_code(event) != LV_EVENT_SHORT_CLICKED) return;
 
   // Ohne abspielbare Datei wird die Auswahl geoeffnet.
-  if (!audio::triggerPad(static_cast<int>(padIndex))) {
-    gui::showAudioSelection(static_cast<int>(padIndex));
+  if (!audio::triggerPad(padIndex)) {
+    gui::showAudioSelection(padIndex);
   }
 }
 

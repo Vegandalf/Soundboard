@@ -5,7 +5,8 @@
 #include <string>
 
 namespace audio {
-constexpr int PAD_COUNT = 16;
+constexpr int PADS_PER_PAGE = 16;
+constexpr int MAX_PAGES = 3;
 constexpr char AUDIO_FOLDER[] = "/soundboard";
 constexpr size_t PAD_NAME_BUFFER_SIZE = 128;
 constexpr int PAD_NAME_MAX_LENGTH = 31;
@@ -26,7 +27,12 @@ struct PadTrim {
   uint32_t endMs;
 };
 
+// Pads sind ueber alle Seiten fortlaufend nummeriert, beginnend bei 0.
 void initAudio();
+int getPageCount();
+// Haengt eine leere Seite an. Dauerhaft bleibt sie erst, wenn eines ihrer Pads
+// eingerichtet wird. Liefert false, wenn die Hoechstzahl erreicht ist.
+bool addPage();
 // Index des gerade spielenden Pads oder -1.
 int getPlayingPad();
 // Startet den Sound im Audio-Task und ersetzt einen laufenden. Liefert false,
