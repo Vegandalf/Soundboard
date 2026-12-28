@@ -284,6 +284,12 @@ bool initDisplayAndTouch() {
 
 void handlePadClicked(lv_event_t* event) {
   const int padIndex = gui::getEventPadIndex(event);
+  if (gui::isSelectingTarget()) {
+    if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED) {
+      gui::selectTarget(padIndex);
+    }
+    return;
+  }
   if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) {
     gui::showPadSettings(padIndex);
     return;

@@ -34,6 +34,11 @@ constexpr int PAD_MODE_COUNT = 3;
 constexpr uint32_t FADE_TIMES_MS[] = {0, 1000, 3000};
 constexpr int FADE_COUNT = 3;
 
+// Lautstaerke eines Pads in Prozent.
+constexpr int VOLUME_STEP = 10;
+constexpr int VOLUME_MAX = 200;
+constexpr int VOLUME_DEFAULT = 100;
+
 // So viele Sounds koennen gleichzeitig spielen.
 constexpr int MAX_PLAYING = 4;
 
@@ -52,6 +57,8 @@ bool addPage();
 // Fortschritt eines Pads von 0 bis steps oder -1, wenn es nicht spielt. Bei
 // zugeschnittenen Sounds zaehlt nur der Ausschnitt.
 int getPadProgress(int padIndex, int steps);
+// Restzeit in Millisekunden oder -1, wenn das Pad nicht spielt oder noch laedt.
+int32_t getPadRemainingMs(int padIndex);
 // Reagiert auf einen kurzen Druck: startet den Sound zusaetzlich zu laufenden oder
 // stoppt das Pad je nach Modus. Liefert false, wenn dem Pad keine vorhandene Datei
 // zugewiesen ist.
@@ -75,8 +82,21 @@ bool setPadMode(int padIndex, PadMode mode);
 // Index in FADE_TIMES_MS.
 int getPadFade(int padIndex);
 bool setPadFade(int padIndex, int fade);
-// Stoppt das Pad und setzt Sound, Name, Farbe, Zuschnitt, Modus und Blende zurueck.
+// Vielfaches von VOLUME_STEP bis VOLUME_MAX.
+int getPadVolume(int padIndex);
+bool setPadVolume(int padIndex, int percent);
+// Aendert nur einen gerade laufenden Sound, ohne zu speichern.
+void previewPadVolume(int padIndex, int percent);
+// Stoppt das Pad und setzt alle seine Einstellungen zurueck.
 bool clearPad(int padIndex);
+// Liefert, ob das Pad Einstellungen hat, die beim Ueberschreiben verloren gingen.
+bool isPadUsed(int padIndex);
+// Vertauscht zwei Pads samt laufender Sounds.
+bool swapPads(int first, int second);
+// Ueberschreibt target mit allen Einstellungen von source.
+bool copyPad(int source, int target);
+// Blendet alle Sounds zuegig aus.
+void fadeOutAll();
 bool isStorageReady();
 // Stoppt alle Sounds und wartet, bis ihre Dateien geschlossen sind.
 void stopAll();

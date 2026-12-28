@@ -51,9 +51,21 @@ lv_obj_t* trimStatusLabel = nullptr;
 // Fortschrittsbalken der sichtbaren Pads. Ein Pad hat nur einen, solange es spielt.
 constexpr int PROGRESS_WIDTH = 156;
 lv_obj_t* progressBars[PAD_COUNT] = {};
+// Darueber steht die Restzeit; shownSeconds vermeidet unnoetiges Neuzeichnen.
+lv_obj_t* timeLabels[PAD_COUNT] = {};
+int shownSeconds[PAD_COUNT] = {};
 int activeDialogPadIndex = -1;
 // Der erste Druck auf "Pad leeren" fragt nur nach.
 bool clearRequested = false;
+lv_obj_t* volumeLabel = nullptr;
+int editedVolume = audio::VOLUME_DEFAULT;
+
+// Laufendes Tauschen oder Kopieren: Quelle und beim Kopieren das belegte Ziel, das
+// ein zweiter Druck ueberschreibt.
+enum class PadAction { None, Swap, Copy };
+PadAction padAction = PadAction::None;
+int actionSource = -1;
+int overwriteTarget = -1;
 bool selectionReturnsToSettings = false;
 lv_timer_t* transferTimer = nullptr;
 
@@ -159,17 +171,42 @@ void updatePadStyle(int padIndex) {
   if (progressBars[slot] != nullptr) {
     lv_obj_set_style_bg_color(progressBars[slot], labelColor, LV_PART_MAIN);
     lv_obj_set_style_bg_color(progressBars[slot], labelColor, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(timeLabels[slot], labelColor, 0);
   }
 }
 
-// Zeigt Rand und Fortschrittsbalken eines spielenden Pads oder entfernt sie.
+void showRemainingTime(int slot) {
+  const int padIndex = currentPage * PAD_COUNT + slot;
+  constexpr int loopText = -2;
+  const int32_t remainingMs = audio::getPadRemainingMs(padIndex);
+  const int seconds = audio::getPadMode(padIndex) == audio::PadMode::Loop ? loopText
+                      : remainingMs < 0 ? -1
+                                        : (remainingMs + 999) / 1000;
+  if (seconds == shownSeconds[slot]) return;
+  shownSeconds[slot] = seconds;
+
+  lv_obj_t* label = timeLabels[slot];
+  if (seconds == loopText) {
+    lv_label_set_text(label, "Schleife");
+  } else if (seconds < 0) {
+    lv_label_set_text(label, "");
+  } else if (seconds < 3600) {
+    lv_label_set_text_fmt(label, "noch %d:%02d", seconds / 60, seconds % 60);
+  } else {
+    lv_label_set_text_fmt(label, "noch %d:%02d:%02d", seconds / 3600,
+                          seconds / 60 % 60, seconds % 60);
+  }
+}
+
+// Zeigt Rand, Restzeit und Fortschrittsbalken eines spielenden Pads oder entfernt sie.
 // progress ist -1, wenn das Pad nicht spielt.
 void updatePadProgress(int slot, int progress) {
   lv_obj_t*& bar = progressBars[slot];
   if ((progress >= 0) != (bar != nullptr)) {
     if (bar != nullptr) {
       lv_obj_del(bar);
-      bar = nullptr;
+      lv_obj_del(timeLabels[slot]);
+      bar = timeLabels[slot] = nullptr;
     } else {
       // Ein Schritt je Pixel: Neu gezeichnet wird nur bei sichtbarer Aenderung.
       bar = lv_bar_create(padButtons[slot]);
@@ -179,10 +216,41 @@ void updatePadProgress(int slot, int progress) {
       lv_obj_set_style_bg_opa(bar, LV_OPA_30, LV_PART_MAIN);
       // Beruehrungen gehen an das Pad darunter.
       lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+      timeLabels[slot] = lv_label_create(padButtons[slot]);
+      lv_label_set_text(timeLabels[slot], "");
+      lv_obj_align(timeLabels[slot], LV_ALIGN_TOP_MID, 0, 0);
+      shownSeconds[slot] = -1;
     }
     updatePadStyle(currentPage * PAD_COUNT + slot);
   }
-  if (bar != nullptr) lv_bar_set_value(bar, progress, LV_ANIM_OFF);
+  if (bar != nullptr) {
+    lv_bar_set_value(bar, progress, LV_ANIM_OFF);
+    showRemainingTime(slot);
+  }
+}
+
+// Zeigt unten die Seite oder, solange ein Ziel gesucht wird, was zu tun ist.
+void updateFooter() {
+  if (padAction == PadAction::None) {
+    lv_label_set_text_fmt(
+        pageLabel, "Seite %d / %d", currentPage + 1, audio::getPageCount());
+  } else if (overwriteTarget >= 0) {
+    lv_label_set_text_fmt(
+        pageLabel, "PAD %02d ist belegt.\nZum Überschreiben nochmal antippen.",
+        overwriteTarget + 1);
+  } else {
+    lv_label_set_text_fmt(
+        pageLabel, "%s: Ziel für PAD %02d antippen.\nPAD %02d selbst bricht ab.",
+        padAction == PadAction::Swap ? "Tauschen" : "Kopieren", actionSource + 1,
+        actionSource + 1);
+  }
+}
+
+void setPadAction(PadAction action, int source) {
+  padAction = action;
+  actionSource = source;
+  overwriteTarget = -1;
+  updateFooter();
 }
 
 void showPage(int page) {
@@ -192,8 +260,7 @@ void showPage(int page) {
     updatePadLabel(page * PAD_COUNT + slot);
     updatePadStyle(page * PAD_COUNT + slot);
   }
-  lv_label_set_text_fmt(
-      pageLabel, "Seite %d / %d", page + 1, audio::getPageCount());
+  updateFooter();
   updatePlayback();
 }
 
@@ -227,6 +294,7 @@ void closeDialogs() {
   trimStartLabel = nullptr;
   trimEndLabel = nullptr;
   trimStatusLabel = nullptr;
+  volumeLabel = nullptr;
   for (lv_obj_t*& button : padColorButtons) button = nullptr;
   activeDialogPadIndex = -1;
   selectionReturnsToSettings = false;
@@ -246,7 +314,7 @@ lv_obj_t* createPadButton(lv_obj_t* parent, int index, lv_event_cb_t callback) {
   constexpr int padWidth = 180;
   constexpr int padHeight = 96;
   constexpr int startX = 20;
-  constexpr int startY = 33;
+  constexpr int startY = 8;
 
   // Der lineare Index wird in Spalte und Zeile umgerechnet. Damit kann dieselbe
   // Erstellungsfunktion jedes Pad an seiner passenden Rasterposition platzieren.
@@ -365,6 +433,7 @@ lv_obj_t* createTextButton(lv_obj_t* parent, const char* text, int x, int y,
 lv_obj_t* createDialog(int padIndex, int width, int height, lv_align_t align,
                        const char* titleFormat) {
   closeDialogs();
+  if (padAction != PadAction::None) setPadAction(PadAction::None, -1);
   activeDialogPadIndex = padIndex;
   updateDialogAccent(audio::getPadColor(padIndex));
 
@@ -574,10 +643,63 @@ void handleFadeButton(lv_event_t* event) {
   showFadeText(lv_event_get_target(event), activeDialogPadIndex);
 }
 
+void showVolume() {
+  lv_label_set_text_fmt(volumeLabel, "Lautstärke: %d %%", editedVolume);
+}
+
+// Die Nutzdaten enthalten die Richtung. Laufende Sounds folgen sofort, gespeichert
+// wird erst beim Loslassen.
+void handleVolumeButton(lv_event_t* event) {
+  const lv_event_code_t code = lv_event_get_code(event);
+  if (code == LV_EVENT_PRESSED || code == LV_EVENT_LONG_PRESSED_REPEAT) {
+    const int direction = static_cast<int>(
+        reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    editedVolume = LV_CLAMP(audio::VOLUME_STEP,
+                            editedVolume + direction * audio::VOLUME_STEP,
+                            audio::VOLUME_MAX);
+    audio::previewPadVolume(activeDialogPadIndex, editedVolume);
+    showVolume();
+  } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+    const bool saved = audio::setPadVolume(activeDialogPadIndex, editedVolume);
+    lv_label_set_text(
+        nameStatusLabel, saved ? "" : "Lautstärke konnte nicht gespeichert werden");
+  }
+}
+
+void handleSwapButton(lv_event_t*) {
+  const int padIndex = activeDialogPadIndex;
+  closeDialogs();
+  setPadAction(PadAction::Swap, padIndex);
+}
+
+void handleCopyButton(lv_event_t*) {
+  const int padIndex = activeDialogPadIndex;
+  closeDialogs();
+  setPadAction(PadAction::Copy, padIndex);
+}
+
+void handleStopAll(lv_event_t*) {
+  audio::fadeOutAll();
+}
+
+// Schaltflaeche am unteren Bildschirmrand.
+lv_obj_t* createFooterButton(const char* text, uint32_t color, int x, int width) {
+  constexpr int height = 46;
+  lv_obj_t* button = lv_btn_create(mainScreen);
+  lv_obj_set_size(button, width, height);
+  lv_obj_set_pos(button, x, SCREEN_HEIGHT - height - 6);
+  lv_obj_set_style_radius(button, 8, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(button, lv_color_hex(color), LV_PART_MAIN);
+  lv_obj_t* label = lv_label_create(button);
+  lv_label_set_text(label, text);
+  lv_obj_center(label);
+  return button;
+}
+
 void handleClearButton(lv_event_t* event) {
   if (!clearRequested) {
     clearRequested = true;
-    setButtonText(lv_event_get_target(event), "Wirklich leeren?");
+    setButtonText(lv_event_get_target(event), "Wirklich?");
     return;
   }
 
@@ -660,18 +782,17 @@ void initGui(lv_event_cb_t padClickedCallback) {
 
   pageLabel = lv_label_create(mainScreen);
   lv_obj_set_style_text_color(pageLabel, lv_color_hex(COLOR_WHITE), 0);
-  lv_obj_align(pageLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
+  lv_obj_set_width(pageLabel, 380);
+  lv_obj_set_style_text_align(pageLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(pageLabel, LV_ALIGN_CENTER, 0, 211);
 
-  lv_obj_t* transferButton = lv_btn_create(mainScreen);
-  lv_obj_set_size(transferButton, 90, 26);
-  lv_obj_align(transferButton, LV_ALIGN_BOTTOM_RIGHT, -30, -3);
-  lv_obj_set_style_bg_color(transferButton, lv_color_hex(0x37474F), LV_PART_MAIN);
-  lv_obj_set_style_shadow_width(transferButton, 0, LV_PART_MAIN);
+  // Reagiert schon beim Beruehren, nicht erst beim Loslassen.
   lv_obj_add_event_cb(
-      transferButton, showTransferDialog, LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* transferLabel = lv_label_create(transferButton);
-  lv_label_set_text(transferLabel, LV_SYMBOL_WIFI " WLAN");
-  lv_obj_center(transferLabel);
+      createFooterButton(LV_SYMBOL_STOP " Alles stopp", 0xB71C1C, 20, 180),
+      handleStopAll, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(
+      createFooterButton(LV_SYMBOL_WIFI " WLAN", 0x37474F, 660, 110),
+      showTransferDialog, LV_EVENT_CLICKED, nullptr);
 
   lv_obj_clear_flag(mainScreen, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(mainScreen, handleSwipe, LV_EVENT_GESTURE, nullptr);
@@ -692,6 +813,35 @@ void updatePlayback() {
         slot,
         audio::getPadProgress(currentPage * PAD_COUNT + slot, PROGRESS_WIDTH));
   }
+}
+
+bool isSelectingTarget() {
+  return padAction != PadAction::None;
+}
+
+void selectTarget(int padIndex) {
+  const int source = actionSource;
+  if (padIndex != source) {
+    if (padAction == PadAction::Copy && padIndex != overwriteTarget &&
+        audio::isPadUsed(padIndex)) {
+      overwriteTarget = padIndex;
+      updateFooter();
+      return;
+    }
+    const bool done = padAction == PadAction::Swap
+                          ? audio::swapPads(source, padIndex)
+                          : audio::copyPad(source, padIndex);
+    if (!done) {
+      setPadAction(PadAction::None, -1);
+      lv_label_set_text(pageLabel, "Speichern nicht möglich");
+      return;
+    }
+    for (const int changed : {source, padIndex}) {
+      updatePadLabel(changed);
+      updatePadStyle(changed);
+    }
+  }
+  setPadAction(PadAction::None, -1);
 }
 
 void showAudioSelection(int padIndex, bool returnToSettings) {
@@ -723,7 +873,7 @@ void showAudioSelection(int padIndex, bool returnToSettings) {
 
 void showPadSettings(int padIndex) {
   lv_obj_t* dialog = createDialog(
-      padIndex, 440, 386, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
+      padIndex, 440, 440, LV_ALIGN_TOP_MID, "PAD %02d bearbeiten");
 
   nameTextArea = lv_textarea_create(dialog);
   lv_obj_set_size(nameTextArea, 390, 36);
@@ -798,11 +948,29 @@ void showPadSettings(int padIndex) {
         dialog, "Zuschneiden", 283, 222, 130, 42, handleTrimButton);
   }
 
+  editedVolume = audio::getPadVolume(padIndex);
+  volumeLabel = lv_label_create(dialog);
+  lv_obj_align(volumeLabel, LV_ALIGN_TOP_MID, 0, 289);
+  showVolume();
+  for (const int direction : {-1, 1}) {
+    lv_obj_t* button = createTextButton(
+        dialog, direction < 0 ? LV_SYMBOL_MINUS : LV_SYMBOL_PLUS,
+        direction < 0 ? 23 : 323, 276, 90, 42, nullptr);
+    for (const lv_event_code_t code :
+         {LV_EVENT_PRESSED, LV_EVENT_LONG_PRESSED_REPEAT, LV_EVENT_RELEASED,
+          LV_EVENT_PRESS_LOST}) {
+      lv_obj_add_event_cb(button, handleVolumeButton, code,
+                          reinterpret_cast<void*>(static_cast<intptr_t>(direction)));
+    }
+  }
+
   showModeText(
-      createTextButton(dialog, "", 23, 276, 191, 42, handleModeButton), padIndex);
+      createTextButton(dialog, "", 23, 330, 191, 42, handleModeButton), padIndex);
   showFadeText(
-      createTextButton(dialog, "", 222, 276, 191, 42, handleFadeButton), padIndex);
-  createTextButton(dialog, "Pad leeren", 23, 330, 390, 42, handleClearButton);
+      createTextButton(dialog, "", 222, 330, 191, 42, handleFadeButton), padIndex);
+  createTextButton(dialog, "Tauschen", 23, 384, 124, 42, handleSwapButton);
+  createTextButton(dialog, "Kopieren", 156, 384, 124, 42, handleCopyButton);
+  createTextButton(dialog, "Leeren", 289, 384, 124, 42, handleClearButton);
 
   nameKeyboard = lv_keyboard_create(dialogLayer);
   lv_keyboard_set_map(

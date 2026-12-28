@@ -50,6 +50,8 @@ struct Voice {
   uint32_t order = 0;
   // Laenge der gewuenschten Ausblendung; 0, solange nicht gestoppt wurde.
   std::atomic<uint32_t> stopFrames{0};
+  // Darf sich waehrend der Wiedergabe aendern.
+  std::atomic<float> volume{1};
 
   // Ringpuffer mit Stereo-Samples im Ausgabeformat, Leser -> Mischer.
   int16_t* fifo = nullptr;
@@ -79,6 +81,7 @@ struct Voice {
   uint32_t fadeOutFrames = 0;
   float level = 1;
   float levelStep = 0;
+  float currentVolume = 1;
   uint32_t appliedStop = 0;
   uint32_t underruns = 0;
 };
@@ -167,6 +170,7 @@ bool openVoice(Voice& voice) {
   voice.level = fadeIn > 0 ? 0 : 1;
   voice.levelStep = fadeIn > 0 ? 1.0f / fadeIn : 0;
   voice.appliedStop = 0;
+  voice.currentVolume = voice.volume;
   return true;
 }
 
@@ -336,16 +340,25 @@ void mixVoice(Voice& voice, int32_t* sum) {
     }
   }
 
+  // Aenderungen der Lautstaerke verteilen sich auf den Block, damit nichts knackt.
+  const float volume = voice.volume;
+  const float volumeStep = (volume - voice.currentVolume) / BLOCK_FRAMES;
+  float currentVolume = voice.currentVolume;
+  voice.currentVolume = volume;
+  const bool unchanged = volume == 1 && volumeStep == 0;
+
   bool silent = false;
   for (uint32_t i = 0; i < frames; ++i, ++position) {
     const int16_t* frame = voice.fifo + (position % FIFO_FRAMES) * 2;
-    if (voice.levelStep == 0) {
+    if (voice.levelStep == 0 && unchanged) {
       sum[i * 2] += frame[0];
       sum[i * 2 + 1] += frame[1];
       continue;
     }
-    sum[i * 2] += static_cast<int32_t>(frame[0] * voice.level);
-    sum[i * 2 + 1] += static_cast<int32_t>(frame[1] * voice.level);
+    currentVolume += volumeStep;
+    const float gain = voice.level * currentVolume;
+    sum[i * 2] += static_cast<int32_t>(frame[0] * gain);
+    sum[i * 2 + 1] += static_cast<int32_t>(frame[1] * gain);
     voice.level += voice.levelStep;
     if (voice.level >= 1) {
       voice.level = 1;
@@ -449,7 +462,8 @@ bool begin() {
                                  READER_PRIORITY, &readerTask, TASK_CORE) == pdPASS;
 }
 
-void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fadeMs) {
+void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fadeMs,
+          float volume) {
   if (readerTask == nullptr) return;
   stop(padIndex, 0);
 
@@ -481,6 +495,7 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
   strlcpy(voice.path, path, sizeof(voice.path));
   voice.trim = trim;
   voice.loop = loop;
+  voice.volume = volume;
   voice.fadeFrames = fadeMs * (OUTPUT_RATE / 100) / 10;
   voice.order = nextOrder++;
   voice.stopFrames = 0;
@@ -497,6 +512,32 @@ void stop(int padIndex, uint32_t fadeMs) {
   Voice* voice = findActive(padIndex);
   if (voice == nullptr) return;
   voice->stopFrames = max(fadeMs * (OUTPUT_RATE / 100) / 10, QUICK_FADE_FRAMES);
+}
+
+void fadeOutAll(uint32_t fadeMs) {
+  const uint32_t frames = max(fadeMs * (OUTPUT_RATE / 100) / 10, QUICK_FADE_FRAMES);
+  for (Voice& voice : voices) {
+    // Was ohnehin schneller ausklingt, bleibt unberuehrt.
+    if (isRunning(voice) && (voice.stopFrames == 0 || voice.stopFrames > frames)) {
+      voice.stopFrames = frames;
+    }
+  }
+}
+
+void setVolume(int padIndex, float volume) {
+  Voice* voice = findActive(padIndex);
+  if (voice != nullptr) voice->volume = volume;
+}
+
+void swapPads(int first, int second) {
+  // padIndex wird nur vom Task der Oberflaeche verwendet.
+  for (Voice& voice : voices) {
+    if (voice.padIndex == first) {
+      voice.padIndex = second;
+    } else if (voice.padIndex == second) {
+      voice.padIndex = first;
+    }
+  }
 }
 
 void stopAll() {
@@ -520,6 +561,14 @@ int getProgress(int padIndex, int steps) {
   if (total == 0) return 0;
   // Die Gesamtlaenge ist bei manchen MP3s nur geschaetzt.
   return static_cast<int>(min<uint64_t>(voice->played, total) * steps / total);
+}
+
+int32_t getRemainingMs(int padIndex) {
+  const Voice* voice = findActive(padIndex);
+  if (voice == nullptr || voice->total == 0) return -1;
+  const uint32_t total = voice->total;
+  const uint32_t played = min<uint32_t>(voice->played, total);
+  return static_cast<int32_t>(static_cast<uint64_t>(total - played) * 1000 / OUTPUT_RATE);
 }
 
 }  // namespace audio::mixer

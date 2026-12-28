@@ -54,7 +54,10 @@ Moeglich sind bis zu 3 Seiten. Eine neue Seite bleibt nur dann ueber einen
 Neustart hinweg bestehen, wenn mindestens eines ihrer Pads eingerichtet wurde.
 
 Waehrend ein Sound laeuft, zeigt ein Balken unten auf dem Pad den Fortschritt, bei
-zugeschnittenen Sounds bezogen auf den Ausschnitt.
+zugeschnittenen Sounds bezogen auf den Ausschnitt. Darueber steht die Restzeit, bei
+einer Schleife stattdessen "Schleife".
+
+**Alles stopp** unten links blendet alle Sounds innerhalb von 0,3 Sekunden aus.
 
 Bis zu vier Sounds spielen gleichzeitig. Beim fuenften endet der aelteste. Werden
 mehrere laute Sounds zusammen zu laut, senkt die Firmware die Lautstaerke kurz ab,
@@ -71,8 +74,16 @@ Die **Blende** (aus, 1 s oder 3 s) blendet den Sound am Anfang ein sowie am Ende
 beim Stoppen aus. Auch ohne Blende wird beim Stoppen und an Schnittkanten einige
 Millisekunden lang geglaettet, damit es nicht knackt.
 
-**Pad leeren** setzt nach einer Rueckfrage alles zurueck: Sound, Name, Farbe,
-Zuschnitt, Modus und Blende. Die Datei auf der Karte bleibt erhalten.
+Die **Lautstaerke** laesst sich je Pad von 10 bis 200 % einstellen, auch waehrend der
+Sound laeuft. Ueber 100 % werden laute Stellen bei Bedarf begrenzt.
+
+**Tauschen** und **Kopieren** schliessen das Menue; der naechste kurze Druck waehlt das
+Ziel-Pad, auch auf einer anderen Seite. Laufende Sounds spielen beim Tauschen weiter.
+Ein belegtes Ziel wird beim Kopieren erst nach einem zweiten Druck ueberschrieben. Ein
+Druck auf das urspruengliche Pad bricht ab.
+
+**Leeren** setzt nach einer Rueckfrage alle Einstellungen des Pads zurueck. Die Datei
+auf der Karte bleibt erhalten.
 
 ### Sounds per WLAN uebertragen
 
