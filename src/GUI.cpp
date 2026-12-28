@@ -5,6 +5,7 @@
 
 #include "GUI.h"
 #include "audio.h"
+#include "transfer.h"
 
 namespace gui {
 
@@ -54,6 +55,7 @@ int activeDialogPadIndex = -1;
 // Der erste Druck auf "Pad leeren" fragt nur nach.
 bool clearRequested = false;
 bool selectionReturnsToSettings = false;
+lv_timer_t* transferTimer = nullptr;
 
 // Der Zuschnitt wird in Schritten von 10 ms bearbeitet.
 constexpr int TRIM_STEP_MS = 10;
@@ -213,6 +215,9 @@ void handleSwipe(lv_event_t*) {
 }
 
 void closeDialogs() {
+  if (transferTimer != nullptr) lv_timer_del(transferTimer);
+  transferTimer = nullptr;
+  transfer::stop();
   if (dialogLayer != nullptr) lv_obj_del(dialogLayer);
   dialogLayer = nullptr;
   nameTextArea = nullptr;
@@ -586,6 +591,55 @@ void handleClearButton(lv_event_t* event) {
   updatePadStyle(padIndex);
 }
 
+void updateTransferStatus(lv_timer_t* timer) {
+  lv_obj_t* label = static_cast<lv_obj_t*>(timer->user_data);
+  const int percent = transfer::getUploadPercent();
+  const int files = transfer::getFilesReceived();
+  const int devices = transfer::getDeviceCount();
+  if (percent >= 0) {
+    lv_label_set_text_fmt(label, "Datei wird empfangen: %d %%", percent);
+  } else if (files > 0) {
+    lv_label_set_text_fmt(
+        label, files == 1 ? "%d Datei empfangen" : "%d Dateien empfangen", files);
+  } else {
+    lv_label_set_text(
+        label, devices > 0 ? "Gerät verbunden" : "Warte auf ein Gerät ...");
+  }
+}
+
+void showTransferDialog(lv_event_t*) {
+  constexpr int width = 480;
+  lv_obj_t* dialog = createDialog(
+      -1, width, 330, LV_ALIGN_CENTER, "Sounds per WLAN übertragen");
+  // Ein versehentlicher Druck daneben soll keinen Upload abbrechen.
+  lv_obj_remove_event_cb(dialogLayer, handleDialogClosed);
+
+  lv_obj_t* text = lv_label_create(dialog);
+  lv_obj_set_width(text, width - 60);
+  lv_obj_align(text, LV_ALIGN_TOP_MID, 0, 56);
+  createTextButton(dialog, "Beenden", 140, 268, 200, 44, handleDialogClosed);
+  if (!transfer::start()) {
+    lv_label_set_text(
+        text, "Das WLAN konnte nicht gestartet werden.\n"
+              "Steckt eine lesbare SD-Karte im Board?");
+    return;
+  }
+  lv_label_set_text_fmt(
+      text,
+      "1. Mit diesem WLAN verbinden:\n"
+      "    Name:  %s\n"
+      "    Passwort:  %s\n\n"
+      "2. Im Dateimanager diese Adresse öffnen:\n"
+      "    Linux:  webdav://192.168.4.1\n"
+      "    Windows, Mac:  http://192.168.4.1",
+      transfer::NETWORK_NAME, transfer::getPassword());
+
+  lv_obj_t* status = lv_label_create(dialog);
+  lv_obj_align(status, LV_ALIGN_TOP_MID, 0, 222);
+  transferTimer = lv_timer_create(updateTransferStatus, 300, status);
+  lv_timer_ready(transferTimer);
+}
+
 void initGui(lv_event_cb_t padClickedCallback) {
   lv_style_init(&accentStyle);
   lv_style_init(&accentBorderStyle);
@@ -607,6 +661,17 @@ void initGui(lv_event_cb_t padClickedCallback) {
   pageLabel = lv_label_create(mainScreen);
   lv_obj_set_style_text_color(pageLabel, lv_color_hex(COLOR_WHITE), 0);
   lv_obj_align(pageLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
+
+  lv_obj_t* transferButton = lv_btn_create(mainScreen);
+  lv_obj_set_size(transferButton, 90, 26);
+  lv_obj_align(transferButton, LV_ALIGN_BOTTOM_RIGHT, -30, -3);
+  lv_obj_set_style_bg_color(transferButton, lv_color_hex(0x37474F), LV_PART_MAIN);
+  lv_obj_set_style_shadow_width(transferButton, 0, LV_PART_MAIN);
+  lv_obj_add_event_cb(
+      transferButton, showTransferDialog, LV_EVENT_CLICKED, nullptr);
+  lv_obj_t* transferLabel = lv_label_create(transferButton);
+  lv_label_set_text(transferLabel, LV_SYMBOL_WIFI " WLAN");
+  lv_obj_center(transferLabel);
 
   lv_obj_clear_flag(mainScreen, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(mainScreen, handleSwipe, LV_EVENT_GESTURE, nullptr);

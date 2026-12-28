@@ -77,6 +77,9 @@ int getPadFade(int padIndex);
 bool setPadFade(int padIndex, int fade);
 // Stoppt das Pad und setzt Sound, Name, Farbe, Zuschnitt, Modus und Blende zurueck.
 bool clearPad(int padIndex);
+bool isStorageReady();
+// Stoppt alle Sounds und wartet, bis ihre Dateien geschlossen sind.
+void stopAll();
 // Dateinamen der WAV- und MP3-Dateien, durch Zeilenumbrueche getrennt.
 std::string listAudioFiles();
 }

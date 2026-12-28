@@ -74,6 +74,26 @@ Millisekunden lang geglaettet, damit es nicht knackt.
 **Pad leeren** setzt nach einer Rueckfrage alles zurueck: Sound, Name, Farbe,
 Zuschnitt, Modus und Blende. Die Datei auf der Karte bleibt erhalten.
 
+### Sounds per WLAN uebertragen
+
+**WLAN** unten rechts schaltet ein eigenes Funknetz "Soundboard" ein und zeigt das
+Passwort an; es wird beim ersten Mal zufaellig erzeugt und bleibt danach gleich. Der
+Ordner `/soundboard` der Karte ist dann als Netzlaufwerk (WebDAV) erreichbar:
+
+- Linux: im Dateimanager `webdav://192.168.4.1` (KDE) oder `dav://192.168.4.1` (GNOME)
+- Windows: im Explorer "Netzlaufwerk verbinden" mit `http://192.168.4.1`
+- Mac: im Finder "Mit Server verbinden" mit `http://192.168.4.1`
+
+Dateien lassen sich dort hinzufuegen, ersetzen, umbenennen und loeschen, Unterordner
+gibt es nicht. Namen duerfen hoechstens 115 Bytes lang sein (Umlaute zaehlen doppelt).
+Windows uebertraegt ohne Umstellung nur Dateien bis etwa 50 MB. Wird eine Datei
+umbenannt, muss sie dem Pad neu zugewiesen werden.
+
+Solange das WLAN laeuft, spielt das Soundboard nichts ab. **Beenden** schaltet das
+WLAN wieder aus und bricht einen laufenden Upload ab.
+
+### Namen
+
 Dateinamen und Pad-Namen koennen Umlaute, ß und westeuropaeische Akzente enthalten.
 
 ### PCM5102A-DAC anschliessen

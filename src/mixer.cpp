@@ -490,6 +490,20 @@ void stop(int padIndex, uint32_t fadeMs) {
   voice->stopFrames = max(fadeMs * (OUTPUT_RATE / 100) / 10, QUICK_FADE_FRAMES);
 }
 
+void stopAll() {
+  for (Voice& voice : voices) {
+    if (isRunning(voice)) voice.stopFrames = QUICK_FADE_FRAMES;
+  }
+  // Danach ist keine Datei mehr geoeffnet. Die Grenze gilt nur fuer den Fall,
+  // dass die Tonausgabe klemmt.
+  for (int i = 0; i < 100; ++i) {
+    bool open = false;
+    for (const Voice& voice : voices) open = open || voice.state != State::Free;
+    if (!open) return;
+    delay(10);
+  }
+}
+
 int getProgress(int padIndex, int steps) {
   const Voice* voice = findActive(padIndex);
   if (voice == nullptr) return -1;

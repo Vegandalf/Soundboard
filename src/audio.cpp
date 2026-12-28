@@ -338,6 +338,14 @@ bool assignPad(int padIndex, const char* fileName) {
   return true;
 }
 
+bool isStorageReady() {
+  return sdReady;
+}
+
+void stopAll() {
+  mixer::stopAll();
+}
+
 std::string listAudioFiles() {
   std::string names;
   if (!sdReady) return names;
@@ -352,7 +360,8 @@ std::string listAudioFiles() {
       const char* name = file.name();
       const char* slash = strrchr(name, '/');
       if (slash != nullptr) name = slash + 1;
-      if (isAudioFileName(name)) {
+      // macOS legt zu jeder Datei eine Begleitdatei "._name" an.
+      if (name[0] != '.' && isAudioFileName(name)) {
         if (!names.empty()) names += '\n';
         names += name;
       }
