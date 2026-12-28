@@ -20,6 +20,11 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
 // Stoppt das Pad. Mit fadeMs == 0 nur so kurz ausgeblendet, dass es nicht knackt.
 void stop(int padIndex, uint32_t fadeMs);
 
+// Haelt ein Pad an oder setzt es fort. Es bleibt geladen und zaehlt weiter zu
+// MAX_PLAYING, weicht aber vor laufenden Sounds.
+void setPaused(int padIndex, bool paused);
+bool isPaused(int padIndex);
+
 // Blendet alle Sounds innerhalb von fadeMs aus.
 void fadeOutAll(uint32_t fadeMs);
 

@@ -228,6 +228,10 @@ int32_t getPadRemainingMs(int padIndex) {
   return mixer::getRemainingMs(padIndex);
 }
 
+bool isPadPaused(int padIndex) {
+  return mixer::isPaused(padIndex);
+}
+
 bool getPadAudioName(int padIndex, char* buffer, size_t bufferSize) {
   if (buffer == nullptr || bufferSize == 0) return false;
   buffer[0] = '\0';
@@ -371,6 +375,10 @@ void fadeOutAll() {
 bool triggerPad(int padIndex) {
   const PadMode mode = getPadMode(padIndex);
   const uint32_t fadeMs = FADE_TIMES_MS[getPadFade(padIndex)];
+  if (mode == PadMode::Pause && getPadProgress(padIndex, 1) >= 0) {
+    mixer::setPaused(padIndex, !mixer::isPaused(padIndex));
+    return true;
+  }
   if (mode != PadMode::Restart && getPadProgress(padIndex, 1) >= 0) {
     mixer::stop(padIndex, fadeMs);
     return true;

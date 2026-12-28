@@ -22,13 +22,15 @@ enum class PadColor : uint8_t {
 constexpr size_t PAD_COLOR_COUNT = 6;
 
 // Was ein erneuter Druck auf ein spielendes Pad bewirkt. Loop wiederholt den Sound
-// endlos und wird ebenfalls durch einen Druck gestoppt.
+// endlos und wird ebenfalls durch einen Druck gestoppt. Pause haelt ihn an und spielt
+// beim naechsten Druck an derselben Stelle weiter.
 enum class PadMode : uint8_t {
   Stop,
   Restart,
   Loop,
+  Pause,
 };
-constexpr int PAD_MODE_COUNT = 3;
+constexpr int PAD_MODE_COUNT = 4;
 
 // Auswaehlbare Ein- und Ausblendzeiten.
 constexpr uint32_t FADE_TIMES_MS[] = {0, 1000, 3000};
@@ -59,6 +61,7 @@ bool addPage();
 int getPadProgress(int padIndex, int steps);
 // Restzeit in Millisekunden oder -1, wenn das Pad nicht spielt oder noch laedt.
 int32_t getPadRemainingMs(int padIndex);
+bool isPadPaused(int padIndex);
 // Reagiert auf einen kurzen Druck: startet den Sound zusaetzlich zu laufenden oder
 // stoppt das Pad je nach Modus. Liefert false, wenn dem Pad keine vorhandene Datei
 // zugewiesen ist.

@@ -178,8 +178,10 @@ void updatePadStyle(int padIndex) {
 void showRemainingTime(int slot) {
   const int padIndex = currentPage * PAD_COUNT + slot;
   constexpr int loopText = -2;
+  constexpr int pauseText = -3;
   const int32_t remainingMs = audio::getPadRemainingMs(padIndex);
-  const int seconds = audio::getPadMode(padIndex) == audio::PadMode::Loop ? loopText
+  const int seconds = audio::isPadPaused(padIndex) ? pauseText
+                      : audio::getPadMode(padIndex) == audio::PadMode::Loop ? loopText
                       : remainingMs < 0 ? -1
                                         : (remainingMs + 999) / 1000;
   if (seconds == shownSeconds[slot]) return;
@@ -188,6 +190,8 @@ void showRemainingTime(int slot) {
   lv_obj_t* label = timeLabels[slot];
   if (seconds == loopText) {
     lv_label_set_text(label, "Schleife");
+  } else if (seconds == pauseText) {
+    lv_label_set_text(label, LV_SYMBOL_PAUSE " Pause");
   } else if (seconds < 0) {
     lv_label_set_text(label, "");
   } else if (seconds < 3600) {
@@ -610,7 +614,7 @@ void setButtonText(lv_obj_t* button, const char* text) {
 
 void showModeText(lv_obj_t* button, int padIndex) {
   const char* const texts[] = {
-      "Modus: Stopp", "Modus: Neustart", "Modus: Schleife"};
+      "Modus: Stopp", "Modus: Neustart", "Modus: Schleife", "Modus: Pause"};
   setButtonText(button, texts[static_cast<int>(audio::getPadMode(padIndex))]);
 }
 

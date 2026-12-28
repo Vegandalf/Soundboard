@@ -52,6 +52,7 @@ struct Voice {
   std::atomic<uint32_t> stopFrames{0};
   // Darf sich waehrend der Wiedergabe aendern.
   std::atomic<float> volume{1};
+  std::atomic<bool> paused{false};
 
   // Ringpuffer mit Stereo-Samples im Ausgabeformat, Leser -> Mischer.
   int16_t* fifo = nullptr;
@@ -82,6 +83,8 @@ struct Voice {
   float level = 1;
   float levelStep = 0;
   float currentVolume = 1;
+  // Faellt beim Pausieren auf 0; dann haelt die Stimme an.
+  float pauseLevel = 1;
   uint32_t appliedStop = 0;
   uint32_t underruns = 0;
 };
@@ -106,6 +109,12 @@ Voice* findActive(int padIndex) {
     if (isActive(voice) && voice.padIndex == padIndex) return &voice;
   }
   return nullptr;
+}
+
+void requestStop(Voice& voice, uint32_t frames) {
+  voice.stopFrames = frames;
+  // Sind alle Stimmen pausiert, schlaeft der Mischer.
+  xTaskNotifyGive(mixerTask);
 }
 
 // ---------------------------------------------------------------- Leser
@@ -171,6 +180,7 @@ bool openVoice(Voice& voice) {
   voice.levelStep = fadeIn > 0 ? 1.0f / fadeIn : 0;
   voice.appliedStop = 0;
   voice.currentVolume = voice.volume;
+  voice.pauseLevel = 1;
   return true;
 }
 
@@ -317,13 +327,20 @@ void runReader(void*) {
 
 // --------------------------------------------------------------- Mischer
 
-// Addiert einen Block der Stimme zur Summe.
-void mixVoice(Voice& voice, int32_t* sum) {
+// Addiert einen Block der Stimme zur Summe. Liefert false, wenn sie pausiert ist.
+bool mixVoice(Voice& voice, int32_t* sum) {
+  const bool paused = voice.paused;
+  if (paused && voice.pauseLevel == 0) {
+    if (voice.stopFrames != 0) voice.state = State::Done;
+    return false;
+  }
+
   // Reihenfolge wichtig: erst das Ende, dann den Fuellstand lesen.
   const bool sourceEnded = voice.sourceEnded;
   uint32_t position = voice.consumed;
   const uint32_t available = voice.written - position;
-  const uint32_t frames = min<uint32_t>(available, BLOCK_FRAMES);
+  uint32_t frames = min<uint32_t>(available, BLOCK_FRAMES);
+  const bool underrun = frames < BLOCK_FRAMES && !sourceEnded;
   const uint32_t total = voice.total;
   uint32_t played = voice.played;
 
@@ -345,7 +362,12 @@ void mixVoice(Voice& voice, int32_t* sum) {
   const float volumeStep = (volume - voice.currentVolume) / BLOCK_FRAMES;
   float currentVolume = voice.currentVolume;
   voice.currentVolume = volume;
-  const bool unchanged = volume == 1 && volumeStep == 0;
+  float pauseStep = 0;
+  if (paused || voice.pauseLevel < 1) {
+    pauseStep = 1.0f / max(voice.fadeFrames, QUICK_FADE_FRAMES);
+    if (paused) pauseStep = -pauseStep;
+  }
+  const bool unchanged = volume == 1 && volumeStep == 0 && pauseStep == 0;
 
   bool silent = false;
   for (uint32_t i = 0; i < frames; ++i, ++position) {
@@ -356,9 +378,17 @@ void mixVoice(Voice& voice, int32_t* sum) {
       continue;
     }
     currentVolume += volumeStep;
-    const float gain = voice.level * currentVolume;
+    const float gain = voice.level * currentVolume * voice.pauseLevel;
     sum[i * 2] += static_cast<int32_t>(frame[0] * gain);
     sum[i * 2 + 1] += static_cast<int32_t>(frame[1] * gain);
+    if (pauseStep != 0) {
+      voice.pauseLevel = constrain(voice.pauseLevel + pauseStep, 0.0f, 1.0f);
+      if (voice.pauseLevel == 0) {
+        // Genau hier geht es spaeter weiter.
+        frames = i + 1;
+        break;
+      }
+    }
     voice.level += voice.levelStep;
     if (voice.level >= 1) {
       voice.level = 1;
@@ -374,11 +404,12 @@ void mixVoice(Voice& voice, int32_t* sum) {
   if (voice.loop && total > 0) played %= total;
   voice.played = played;
 
-  if (frames < BLOCK_FRAMES && !sourceEnded) ++voice.underruns;
+  if (underrun) ++voice.underruns;
   if (silent || (sourceEnded && frames == available) ||
       (voice.appliedStop != 0 && frames == 0)) {
     voice.state = State::Done;
   }
+  return true;
 }
 
 // Der Ausgang ist nur mit dem linken Kanal verbunden. Beide Kanaele erhalten daher
@@ -429,8 +460,7 @@ void runMixer(void*) {
     memset(sum, 0, sizeof(sum));
     for (Voice& voice : voices) {
       if (voice.state != State::Playing) continue;
-      mixVoice(voice, sum);
-      playing = true;
+      playing = mixVoice(voice, sum) || playing;
     }
     if (!playing) {
       // I2S laeuft weiter und gibt selbststaendig Stille aus.
@@ -467,7 +497,11 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
   if (readerTask == nullptr) return;
   stop(padIndex, 0);
 
-  // Platz schaffen: zuerst weicht ein ausklingender Sound, sonst der aelteste.
+  // Platz schaffen: zuerst weicht ein ausklingender Sound, dann ein pausierter,
+  // sonst der aelteste.
+  const auto rank = [](const Voice& voice) {
+    return voice.stopFrames != 0 ? 2 : voice.paused ? 1 : 0;
+  };
   int running = 0;
   Voice* oldest = nullptr;
   Voice* unused = nullptr;
@@ -476,15 +510,13 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
       if (unused == nullptr) unused = &voice;
     } else if (isRunning(voice) && voice.stopFrames != QUICK_FADE_FRAMES) {
       ++running;
-      const bool fading = voice.stopFrames != 0;
-      const bool oldestFading = oldest != nullptr && oldest->stopFrames != 0;
-      if (oldest == nullptr || fading > oldestFading ||
-          (fading == oldestFading && voice.order < oldest->order)) {
+      if (oldest == nullptr || rank(voice) > rank(*oldest) ||
+          (rank(voice) == rank(*oldest) && voice.order < oldest->order)) {
         oldest = &voice;
       }
     }
   }
-  if (running >= MAX_PLAYING) oldest->stopFrames = QUICK_FADE_FRAMES;
+  if (running >= MAX_PLAYING) requestStop(*oldest, QUICK_FADE_FRAMES);
   if (unused == nullptr) {
     Serial0.println("Audio: too many sounds at once");
     return;
@@ -496,6 +528,7 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
   voice.trim = trim;
   voice.loop = loop;
   voice.volume = volume;
+  voice.paused = false;
   voice.fadeFrames = fadeMs * (OUTPUT_RATE / 100) / 10;
   voice.order = nextOrder++;
   voice.stopFrames = 0;
@@ -511,7 +544,19 @@ void play(int padIndex, const char* path, PadTrim trim, bool loop, uint32_t fade
 void stop(int padIndex, uint32_t fadeMs) {
   Voice* voice = findActive(padIndex);
   if (voice == nullptr) return;
-  voice->stopFrames = max(fadeMs * (OUTPUT_RATE / 100) / 10, QUICK_FADE_FRAMES);
+  requestStop(*voice, max(fadeMs * (OUTPUT_RATE / 100) / 10, QUICK_FADE_FRAMES));
+}
+
+void setPaused(int padIndex, bool paused) {
+  Voice* voice = findActive(padIndex);
+  if (voice == nullptr) return;
+  voice->paused = paused;
+  xTaskNotifyGive(mixerTask);
+}
+
+bool isPaused(int padIndex) {
+  const Voice* voice = findActive(padIndex);
+  return voice != nullptr && voice->paused;
 }
 
 void fadeOutAll(uint32_t fadeMs) {
@@ -519,7 +564,7 @@ void fadeOutAll(uint32_t fadeMs) {
   for (Voice& voice : voices) {
     // Was ohnehin schneller ausklingt, bleibt unberuehrt.
     if (isRunning(voice) && (voice.stopFrames == 0 || voice.stopFrames > frames)) {
-      voice.stopFrames = frames;
+      requestStop(voice, frames);
     }
   }
 }
@@ -542,7 +587,7 @@ void swapPads(int first, int second) {
 
 void stopAll() {
   for (Voice& voice : voices) {
-    if (isRunning(voice)) voice.stopFrames = QUICK_FADE_FRAMES;
+    if (isRunning(voice)) requestStop(voice, QUICK_FADE_FRAMES);
   }
   // Danach ist keine Datei mehr geoeffnet. Die Grenze gilt nur fuer den Fall,
   // dass die Tonausgabe klemmt.

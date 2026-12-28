@@ -59,7 +59,8 @@ einer Schleife stattdessen "Schleife".
 
 **Alles stopp** unten links blendet alle Sounds innerhalb von 0,3 Sekunden aus.
 
-Bis zu vier Sounds spielen gleichzeitig. Beim fuenften endet der aelteste. Werden
+Bis zu vier Sounds spielen gleichzeitig. Pausierte zaehlen mit. Beim
+fuenften endet zuerst ein pausierter, sonst der aelteste. Werden
 mehrere laute Sounds zusammen zu laut, senkt die Firmware die Lautstaerke kurz ab,
 statt zu verzerren.
 
@@ -69,6 +70,8 @@ ein spielendes Pad bewirkt; jeder Druck auf die Schaltflaeche waehlt den naechst
 - **Stopp**: beendet den Sound.
 - **Neustart**: spielt ihn von vorn.
 - **Schleife**: Der Sound wiederholt sich endlos, bis er durch einen Druck endet.
+- **Pause**: haelt den Sound an; der naechste Druck spielt an derselben Stelle weiter.
+  **Alles stopp** beendet auch pausierte Sounds, danach beginnt das Pad von vorn.
 
 Die **Blende** (aus, 1 s oder 3 s) blendet den Sound am Anfang ein sowie am Ende und
 beim Stoppen aus. Auch ohne Blende wird beim Stoppen und an Schnittkanten einige
