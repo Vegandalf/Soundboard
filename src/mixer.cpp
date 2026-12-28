@@ -368,6 +368,14 @@ void mixVoice(Voice& voice, int32_t* sum) {
   }
 }
 
+// Der Ausgang ist nur mit dem linken Kanal verbunden. Beide Kanaele erhalten daher
+// den Mittelwert, damit bei Stereo-Dateien nichts fehlt. Mono bleibt unveraendert.
+void makeMono(int32_t* sum) {
+  for (size_t i = 0; i < BLOCK_FRAMES * 2; i += 2) {
+    sum[i] = sum[i + 1] = (sum[i] + sum[i + 1]) / 2;
+  }
+}
+
 // Senkt die Summe kurzzeitig ab, wenn mehrere laute Sounds zusammen uebersteuern
 // wuerden. Ein einzelner Sound bleibt dadurch unveraendert.
 // gain gilt ueber mehrere Bloecke hinweg.
@@ -417,6 +425,7 @@ void runMixer(void*) {
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
       continue;
     }
+    makeMono(sum);
     limitBlock(sum, output, gain);
     if (i2s.write(reinterpret_cast<uint8_t*>(output), sizeof(output)) == 0) {
       // Ohne diese Pause wuerde ein Fehler den Kern blockieren.

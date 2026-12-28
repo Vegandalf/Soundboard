@@ -96,6 +96,9 @@ WLAN wieder aus und bricht einen laufenden Upload ab.
 
 Dateinamen und Pad-Namen koennen Umlaute, ß und westeuropaeische Akzente enthalten.
 
+Die Ausgabe ist mono: Linker und rechter Kanal werden gemischt und liegen auf beiden
+Ausgaengen des DAC. So genuegt es, nur einen davon anzuschliessen.
+
 ### PCM5102A-DAC anschliessen
 
 Die Firmware gibt die folgende I2S-Belegung fuer den externen PCM5102A aus:
